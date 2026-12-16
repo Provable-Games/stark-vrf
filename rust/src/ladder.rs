@@ -1,5 +1,4 @@
-//! Scalar multiplication and inversion for secret scalars, in a fixed sequence of operations
-//! that doesn't depend on the scalar's value.
+//! Scalar multiplication and inversion for secret scalars.
 //!
 //! arkworks' `Affine * scalar` skips the scalar's leading zero bits and adds conditionally per
 //! bit, and its field inversion is a binary extended Euclid: their running time depends on

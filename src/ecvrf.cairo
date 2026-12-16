@@ -1,7 +1,7 @@
 //! ECVRF verifier (RFC 9381 shape) on the Stark curve with Poseidon.
 //!
 //! Gas: verification computes exactly what dojoengine/stark-vrf f0a6d10 computes, more
-//! cheaply (the changes P1 to P6 below; src/test_suite/test_differential.cairo checks
+//! cheaply (P1 to P6 below; src/test_suite/test_differential.cairo checks
 //! every result against a test-only copy of the f0a6d10 verifier):
 //!   P1  u = s*G - c*pk and v = s*H - c*Gamma each in one `EcState` (two `add_mul` and one
 //!       `finalize_nz`) instead of two `mul`s and an `EcPoint` subtraction; -pk and -Gamma
@@ -171,7 +171,7 @@ fn hash_to_curve_nz(
 
 // map_to_curve_simple_swu(u) (RFC 9380, A = 1), as upstream's `map_to_curve`.
 //   Input: u, an element of F, and a square root of gx1 or Z * gx1 as the hint.
-//   Output: (x, y), a point on E, or `None` if the hint does not fit (so callers choose
+//   Output: (x, y), a point on E, or `None` if the hint does not fit (callers choose
 //   between upstream's panic and an error).
 pub(crate) fn map_to_curve_nz(u: felt252, sqrt_ratio_hint: felt252) -> Option<NonZeroEcPoint> {
     let tv1 = Z * u * u;

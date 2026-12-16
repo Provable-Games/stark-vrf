@@ -1,6 +1,6 @@
-//! The optimized verifier (src/ecvrf.cairo, gas changes P1 to P6) against the f0a6d10
-//! verifier (`reference`): the same outputs, the same errors and the same panics, on every
-//! cross-implementation vector and on every mutation of its proof and key.
+//! The optimized verifier (src/ecvrf.cairo, with the gas changes P1 to P6 its header lists)
+//! against the f0a6d10 verifier (`reference`): the same outputs, the same errors and the same
+//! panics, on every cross-implementation vector and on every mutation of its proof and key.
 use core::ec::{EcPoint, EcPointImpl, EcPointTrait, NonZeroEcPoint, ec_point_unwrap, stark_curve};
 use crate::ecvrf::{challenge_matches, hash_to_curve, map_to_curve_nz};
 use crate::error::Error;

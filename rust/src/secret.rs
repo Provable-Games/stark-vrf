@@ -1,4 +1,4 @@
-//! The VRF secret key, wiped from memory when dropped.
+//! The VRF secret key.
 
 use ark_ec::{
     hashing::{

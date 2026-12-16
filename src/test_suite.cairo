@@ -4,6 +4,7 @@
 mod common;
 mod reference;
 mod test_differential;
+mod test_gas;
 mod test_try_verify;
 mod test_vectors;
 mod vectors;

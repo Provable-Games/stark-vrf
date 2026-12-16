@@ -134,9 +134,9 @@ where
     /// gives the hint the Cairo verifier also needs.
     ///
     /// Every scalar multiplication by the secret key or the nonce uses the fixed-sequence
-    /// ladder (`ladder.rs`), and the nonce and its hash input are wiped after use.
-    /// The field arithmetic is still arkworks', which is not constant time: see
-    /// README.md, "Side channels".
+    /// ladder (`ladder.rs`), and the nonce and its hash input are wiped after use. The field
+    /// arithmetic is still arkworks', which is not constant time: see README.md, "Side
+    /// channels".
     pub fn prove(
         &self,
         secret_key: &SecretKey<Curve>,

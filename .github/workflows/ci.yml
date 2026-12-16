@@ -1,0 +1,178 @@
+name: CI
+
+# Every check runs on every PR, without path filters, and `ci-ok` passes only when all of them
+# passed: it is the one check to require on main, and it can't wait on a job a filter skipped.
+#
+# The cross-implementation check (vectors/ecvrf.json) runs on both sides:
+# - `rust`: the Rust prover reproduces every vector, and src/test_suite/vectors.cairo is the
+#   rendering of its live outputs (rust/tests/vectors.rs);
+# - `cairo`: the Cairo verifier accepts each of them, with either square root as the hint
+#   (src/test_suite/test_vectors.cairo).
+# So a prover change that Cairo would reject fails here, whichever side changed.
+on:
+  # `edited` fires on a change to the PR's title, body or base. No job has a condition on the
+  # event's action, so every run runs every job.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly, so that a new RustSec advisory against the unchanged rust/Cargo.lock (`deny`)
+    # shows up without a PR.
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per PR, so a new push or edit cancels the PR's run in progress. Every other run has a
+  # group of its own, so no other run cancels it.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  cairo:
+    # About a minute of build and tests: slim is the cheapest runner for it.
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Scarb from .tool-versions (2.22.0, the latest release). The package uses cairo_test, not
+      # Starknet Foundry, so `scarb test` runs the whole suite. No cache: the package has no
+      # dependencies to cache.
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          tool-versions: .tool-versions
+          cache: false
+
+      - run: scarb fmt --check
+      - run: scarb build
+      # `scarb test`, then its gas estimates for the `gas_*` tests (one call each, and their setup
+      # alone) and the README vector against .gas-snapshot. Estimates differ between compilers, so this job, on the
+      # Scarb in .tool-versions, is the only one that compares them.
+      - name: scarb test, and the gas snapshot
+        run: bash .github/scripts/gas-snapshot.sh
+
+  floor:
+    # Scarb.toml declares the oldest supported compiler (`cairo-version`); build and test
+    # with it so the declared floor stays true. Formatting is checked on the current
+    # release only, since the formatter's output differs between versions.
+    name: cairo (Scarb 2.12.2 floor)
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          scarb-version: "2.12.2"
+          cache: false
+      - run: scarb build
+      - run: scarb test
+
+  rust:
+    # One small crate (ark, starknet-crypto): a cold build and the tests take a few minutes
+    # on one vCPU, so slim, the cheapest runner, fits. Slim has no Rust toolchain; rustup
+    # installs the one rust/rust-toolchain.toml pins.
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          # Swatinem/rust-cache runs `rustc -vV` from the repository root, where
+          # rust/rust-toolchain.toml doesn't apply: make the pinned toolchain the default,
+          # or the cache step fails ("no default is configured") and every run is cold.
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+          rustc --version && cargo clippy --version
+          (cd "$GITHUB_WORKSPACE" && rustc --version)
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          workspaces: rust -> target
+          # Saved from main only (the repository's cache policy); every PR restores main's cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # Every test, including the vectors (rust/tests/vectors.rs).
+      - run: cargo test --locked
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  deny:
+    # RustSec advisories (vulnerable, unmaintained, unsound or yanked crates), licenses,
+    # duplicate versions and sources for rust/Cargo.lock, under rust/deny.toml. Nothing is
+    # compiled, but cargo-deny runs `cargo metadata`, so it needs cargo too.
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          # cargo-deny runs cargo from the repository root, where rust/rust-toolchain.toml
+          # doesn't apply: make the pinned toolchain the default.
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      # EmbarkStudios/cargo-deny-action is a Docker action, which slim can't run: install the
+      # pinned release binary instead (install-action checks its SHA-256).
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-deny@0.22.3
+
+      - run: cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+
+  ci-ok:
+    # The check to require on main. It runs whatever happened to the jobs above and passes only
+    # if every one of them succeeded: a failed, cancelled or skipped job fails it.
+    name: ci-ok
+    if: always()
+    needs: [cairo, floor, rust, deny]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null || {
+            echo "::error::A job did not succeed (failed, cancelled or skipped)."
+            exit 1
+          }

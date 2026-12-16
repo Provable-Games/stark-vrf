@@ -2,7 +2,11 @@
 name = "stark-vrf"
 version = "0.1.0"
 edition = "2021"
+description = "ECVRF prover and verifier on the Stark curve with Poseidon, for the stark_vrf Cairo verifier on Starknet"
 license = "MIT"
+repository = "https://github.com/Provable-Games/stark-vrf"
+# LICENSE and NOTICE are symlinks to the repository's: cargo packages their contents, in a
+# checkout with symlinks (README.md, "Development").
 # tests/vectors.rs reads ../vectors and ../src, which are outside the crate: it runs in the
 # repository only, so the packaged crate leaves it out.
 exclude = ["tests/vectors.rs"]

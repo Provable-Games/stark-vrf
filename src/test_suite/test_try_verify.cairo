@@ -1,5 +1,5 @@
-//! `try_verify` returns an error wherever `verify` panics on the hint, and otherwise
-//! gives exactly `verify`'s result.
+//! `try_verify` returns an error wherever `verify` panics on the hint, and otherwise gives
+//! exactly `verify`'s result.
 use core::ec::{EcPointImpl, EcPointTrait, ec_point_unwrap, stark_curve};
 use core::poseidon::hades_permutation;
 use crate::ecvrf::map_to_curve_nz;
@@ -91,8 +91,8 @@ fn map_to_curve_rejects_a_hint_that_does_not_fit() {
     }
 }
 
-/// A deterministic sweep (a chain of Hades permutations from a fixed seed) for the claim
-/// that `try_verify` never panics. From each vector, with its hint so that H is found and the
+/// A deterministic sweep (a chain of Hades permutations from a fixed seed) for the claim that
+/// `try_verify` never panics. From each vector, with its hint so that H is found and the
 /// inputs reach the DLEQ check: random c and s; with them, a random gamma on the curve and a
 /// random gamma off it. And a random hint, on which `verify` would panic.
 #[test]

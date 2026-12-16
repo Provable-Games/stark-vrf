@@ -1,0 +1,8 @@
+stark_vrf::test_suite::test_gas::gas_hash_to_curve_alpha_3 95944
+stark_vrf::test_suite::test_gas::gas_proof_to_hash 70443
+stark_vrf::test_suite::test_gas::gas_setup 65170
+stark_vrf::test_suite::test_gas::gas_try_verify_alpha_3 135994
+stark_vrf::test_suite::test_gas::gas_verify_alpha_1 128113
+stark_vrf::test_suite::test_gas::gas_verify_alpha_3 135994
+stark_vrf::test_suite::test_gas::gas_verify_alpha_6 147545
+stark_vrf::tests::ecvrf_verify 64743

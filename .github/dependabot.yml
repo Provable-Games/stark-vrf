@@ -1,0 +1,30 @@
+# Weekly version updates, one grouped PR per ecosystem.
+# Scarb isn't a Dependabot ecosystem: the Cairo package has no dependencies, and Scarb's
+# versions (.tool-versions, the floor in Scarb.toml and ci.yml) are updated by hand.
+version: 2
+updates:
+  # The SHA-pinned actions, and the reusable review workflow that pr-review.yml pins to a commit
+  # (Dependabot updates reusable-workflow references too). Provable-Games/.github has one tag,
+  # the moving `v1`: once v1 leaves the pinned commit, Dependabot proposes the newest commit of
+  # the branch holding it, which can be ahead of v1. Check a bump against v1 before merging.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: "/rust"
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    ignore:
+      # arkworks types are in the crate's public API, and ark-ff is the prover's field
+      # arithmetic: a major bump (for Cargo, 0.5 -> 0.6 counts as one) is a deliberate
+      # decision, not a bot PR.
+      - dependency-name: "ark-*"
+        update-types: ["version-update:semver-major"]

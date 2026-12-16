@@ -67,7 +67,7 @@ fn tampered_vectors_are_rejected() {
 }
 
 /// The f0a6d10 Rust prover's output never verified in Cairo. Its hint does not fit the
-/// canonical hash (a panic, or an error from `try_verify`) ...
+/// canonical hash, so `verify` panics ...
 #[test]
 #[should_panic(expected: 'Option::unwrap failed.')]
 fn upstream_rust_proof_does_not_verify() {

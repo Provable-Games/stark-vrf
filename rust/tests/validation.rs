@@ -1,5 +1,5 @@
-//! Keys, points and felts from outside are validated, and bad ones return
-//! errors instead of panicking or being accepted.
+//! Keys, points and felts from outside are validated, and bad ones return errors instead of
+//! panicking or being accepted.
 
 use ark_ec::{
     short_weierstrass::{Affine, SWCurveConfig},

@@ -13,12 +13,39 @@ concurrency:
 # Claude and Codex reviews run in the org's shared reusable workflow
 # (Provable-Games/.github), which owns routing, prompt assembly, CLI setup and
 # comment publication. Model and effort come from org Actions variables. This
-# repository supplies only .github/review-agents.json and .github/prompts/.
+# repository supplies .github/review-agents.json, .github/prompts/ and the reviewers' tools
+# (.github/scripts/review-setup.sh).
 jobs:
   review:
-    # Drafts are not reviewed; marking a PR ready for review runs it.
-    if: ${{ !github.event.pull_request.draft }}
-    uses: Provable-Games/.github/.github/workflows/code-review.yml@v1
+    # Only PRs opened by members of Provable Games are reviewed: the event's author_association
+    # is MEMBER (of the organization) or OWNER. Decided by the PR's author, not by who pushed
+    # last. The trigger stays `pull_request`, never `pull_request_target`, so a PR from a fork
+    # gets no secrets whoever opened it: fork PRs, a member's included, are skipped rather than
+    # failed, and the owner check skips runs in forks of this repository. Caveat: membership is
+    # private by default (GitHub's docs), and the event reports a private member as CONTRIBUTOR
+    # (as other projects report; GitHub's docs don't say), so a member's PRs are reviewed only
+    # once that membership is public.
+    # Drafts are not reviewed; marking a PR ready for review runs it. Nor are Dependabot's PRs:
+    # their runs get only Dependabot secrets, not the review credentials, so every review job
+    # would fail; CI (ci-ok) still checks them.
+    if: >-
+      github.repository_owner == 'Provable-Games' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.author_association == 'MEMBER' ||
+       github.event.pull_request.author_association == 'OWNER') &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    # Pinned to the commit of the org's moving `v1` tag (as of 2026-12-16), so that moving v1
+    # can't change, unreviewed here, the code these credentials are given to; Dependabot
+    # proposes newer commits (.github/dependabot.yml). The pin covers the workflow and the review
+    # instructions it fetches at its own commit (`job.workflow_sha`). It does not cover what
+    # that commit leaves floating: actions/checkout@v6, anthropics/claude-code-action@v1 and the
+    # Codex CLI (npm `latest` unless the org sets CODEX_CLI_VERSION).
+    uses: Provable-Games/.github/.github/workflows/code-review.yml@93e7e1b52cd5b640dc73de5a17e6b4b1be622018 # v1
+    with:
+      # Scarb and the pinned Rust toolchain, so reviewers can run a test or read a gas estimate.
+      # It runs before any review credential is written, with a 2-minute limit.
+      setup_script: .github/scripts/review-setup.sh
     # A called workflow's job permissions can't exceed the caller's.
     permissions:
       contents: read

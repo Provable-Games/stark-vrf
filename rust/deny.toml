@@ -1,0 +1,41 @@
+# cargo-deny configuration for rust/Cargo.lock: CI's `deny` job runs
+#   cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+# Docs: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+
+[advisories]
+# Every vulnerability, and unmaintained or unsound advisories against any crate in the graph
+# (not only direct dependencies), is an error. Ignore one only with a reason and a link.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    # crypto-bigint 0.5: secret-dependent branches in operations meant to be constant-time.
+    # Fixed only in 0.7.9; starknet-crypto 0.8.1 (the latest) requires ^0.5.1. starknet-crypto
+    # uses crypto-bigint only in its RFC 6979 nonce generator (`rfc6979_generate_k`; `sign` takes
+    # its nonce from the caller), which this crate never calls: it uses starknet-crypto's Poseidon
+    # and `Felt` only.
+    { id = "RUSTSEC-2026-0387", allow = ["starknet-crypto"], reason = "only starknet-crypto's RFC 6979 nonce generator uses crypto-bigint, and this crate never calls it; https://rustsec.org/advisories/RUSTSEC-2026-0387" },
+    # paste is unmaintained (archived; no vulnerability). It is a compile-time proc-macro of
+    # ark-ff 0.5.0, the only 0.5 release; ark-ff 0.6 drops it, but that is a major bump.
+    { id = "RUSTSEC-2024-0436", allow = ["ark-ff"], reason = "unmaintained, not vulnerable: a compile-time proc-macro of ark-ff 0.5; https://rustsec.org/advisories/RUSTSEC-2024-0436" },
+]
+
+[licenses]
+# Exactly the licenses the current graph needs, the crate's own MIT included. A dependency with
+# another license fails until it is reviewed and added here.
+#   Apache-2.0: lambdaworks-crypto, lambdaworks-math (via starknet-crypto)
+#   BSD-3-Clause: subtle
+#   Unicode-3.0: unicode-ident (build time, via proc-macro2)
+allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0"]
+
+[bans]
+# Two versions of a crate (getrandom, syn) is noise, not a risk: warn only.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# crates.io only: no other registry and no git dependency.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

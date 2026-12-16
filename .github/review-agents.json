@@ -4,7 +4,7 @@
       "agent_id": "cairo",
       "agent_name": "Cairo Verifier Reviewer",
       "prompt_file": ".github/prompts/cairo-review.md",
-      "diff_paths": ["src/", "vectors/", "Scarb.toml", "Scarb.lock", ".tool-versions"]
+      "diff_paths": ["src/", "vectors/", "Scarb.toml", "Scarb.lock", ".tool-versions", ".gas-snapshot"]
     },
     {
       "agent_id": "rust",
@@ -17,7 +17,7 @@
       "agent_name": "Docs, CI and General Reviewer",
       "prompt_file": ".github/prompts/general-review.md",
       "diff_paths": ["."],
-      "exclude_paths": ["src/", "rust/", "vectors/", "Scarb.toml", "Scarb.lock", ".tool-versions"]
+      "exclude_paths": ["src/", "rust/", "vectors/", "Scarb.toml", "Scarb.lock", ".tool-versions", ".gas-snapshot"]
     }
   ]
 }
