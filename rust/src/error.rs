@@ -17,7 +17,8 @@ pub enum Error {
     /// Gamma is the identity or not a point of the curve's group, or U or V is the identity.
     #[error("invalid proof point")]
     InvalidPoint,
-    /// A felt or a hash at or above the curve order where a scalar is needed.
+    /// A felt or a hash at or above the curve order where a scalar is needed, or a zero nonce
+    /// (`prove`).
     #[error("value out of range for the scalar field")]
     ScalarOutOfRange,
 }

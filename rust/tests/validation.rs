@@ -134,8 +134,8 @@ fn identity_u_alone_is_rejected() {
     ));
 }
 
-/// V = O alone (gamma = t * H, c = 1, s = t): `InvalidPoint` (drop the
-/// `v.is_zero()` check and this fails).
+/// V = O alone (gamma = t * H, c = 1, s = t): `InvalidPoint` (drop the `v.is_zero()`
+/// check and this fails).
 #[test]
 fn identity_v_alone_is_rejected() {
     let sk = key();
@@ -215,4 +215,66 @@ fn out_of_range_hashes_are_errors() {
         vrf.verify(&(gamma, one, one + one), &seed()),
         Err(Error::ScalarOutOfRange)
     ));
+}
+
+/// A hasher whose scalar hashes are all 0 (with Poseidon, probability about 2^-251 for the
+/// nonce): `prove` returns `ScalarOutOfRange` instead of a proof with U = V = O, which no
+/// verifier accepts. A zero challenge is a valid scalar (`zero_challenge_is_valid`), so the
+/// error is the nonce's.
+struct ZeroScalarHash;
+
+impl HashToField<StarkCurve> for ZeroScalarHash {
+    fn new() -> Self {
+        Self
+    }
+    fn hash_private(&self, _: &[BaseField]) -> BigInt<4> {
+        BigInt::from(0u64)
+    }
+    fn hash_to_base(&self, _: &[BaseField]) -> BaseField {
+        BaseField::from(7u64)
+    }
+    fn hash_to_scalar(&self, msg: &[BaseField]) -> Option<ScalarField> {
+        ScalarField::from_bigint(self.hash_private(msg))
+    }
+}
+
+#[test]
+fn zero_nonce_is_an_error() {
+    let sk = key();
+    let vrf = ECVRF::<StarkCurve, ZeroScalarHash>::new(sk.public_key()).unwrap();
+    assert!(matches!(
+        vrf.prove(&sk, &seed()),
+        Err(Error::ScalarOutOfRange)
+    ));
+}
+
+/// A hasher whose challenge hash is 0 and whose other scalar hashes (the nonce's) are 1.
+struct ZeroChallengeHash;
+
+impl HashToField<StarkCurve> for ZeroChallengeHash {
+    fn new() -> Self {
+        Self
+    }
+    fn hash_private(&self, msg: &[BaseField]) -> BigInt<4> {
+        // The challenge hashes 12 felts: its tag 2, five points, and 0.
+        let challenge = msg.len() == 12 && msg[0] == BaseField::from(2u64);
+        BigInt::from(if challenge { 0u64 } else { 1 })
+    }
+    fn hash_to_base(&self, _: &[BaseField]) -> BaseField {
+        BaseField::from(7u64)
+    }
+    fn hash_to_scalar(&self, msg: &[BaseField]) -> Option<ScalarField> {
+        ScalarField::from_bigint(self.hash_private(msg))
+    }
+}
+
+/// Only the nonce must not be 0: a zero challenge is a valid scalar, which `prove` returns
+/// (s = k + 0 * sk = 1) and `verify` accepts.
+#[test]
+fn zero_challenge_is_valid() {
+    let sk = key();
+    let vrf = ECVRF::<StarkCurve, ZeroChallengeHash>::new(sk.public_key()).unwrap();
+    let (gamma, c, s) = vrf.prove(&sk, &seed()).unwrap();
+    assert_eq!((c, s), (ScalarField::zero(), ScalarField::one()));
+    vrf.verify(&(gamma, c, s), &seed()).unwrap();
 }

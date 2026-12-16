@@ -20,6 +20,7 @@ use ark_ec::{
 use ark_ff::{BigInteger, Field, One, PrimeField, Zero};
 use serde_json::Value;
 use stark_vrf::{
+    error::Error,
     field_element_from_base_field, field_element_from_scalar_field, generate_public_key,
     hash::{HashToField, PoseidonHash},
     BaseField, ScalarField, SecretKey, StarkCurve, StarkVRF,
@@ -148,19 +149,29 @@ fn prover_reproduces_the_vectors() {
     assert_eq!(lengths.last(), Some(&31));
 }
 
+/// Each vector's proof fails for another alpha: the first element changed, and, separately,
+/// the last element removed (for the empty alpha, one element appended instead).
 #[test]
 fn proofs_for_other_alphas_fail() {
-    for v in vectors()
-        .iter()
-        .filter(|v| !v["alpha"].as_array().unwrap().is_empty())
-    {
-        let l = prove(v);
+    for v in vectors() {
+        let l = prove(&v);
         let vrf = StarkVRF::new(l.pk).unwrap();
-        let mut other: Vec<BaseField> = v["alpha"].as_array().unwrap().iter().map(base).collect();
-        other[0] += BaseField::one();
-        assert!(vrf.verify(&(l.gamma, l.c, l.s), &other).is_err());
-        other.pop();
-        assert!(vrf.verify(&(l.gamma, l.c, l.s), &other).is_err());
+        let proof = (l.gamma, l.c, l.s);
+        let fails = |alpha: &[BaseField]| {
+            matches!(
+                vrf.verify(&proof, alpha),
+                Err(Error::ProofVerificationError)
+            )
+        };
+        let alpha: Vec<BaseField> = v["alpha"].as_array().unwrap().iter().map(base).collect();
+        if alpha.is_empty() {
+            assert!(fails(&[BaseField::zero()]));
+            continue;
+        }
+        let mut changed = alpha.clone();
+        changed[0] += BaseField::one();
+        assert!(fails(&changed));
+        assert!(fails(&alpha[..alpha.len() - 1]));
     }
 }
 

@@ -104,8 +104,8 @@ fn readme_u_v(proof: @Proof) -> (EcPoint, EcPoint) {
     (g.mul(*proof.s) - pk.mul(*proof.c), h.mul(*proof.s) - gamma.mul(*proof.c))
 }
 
-/// U = O alone, V = O alone, and both: `PointAtInfinity` from both verifiers.
-/// README key, sk = 190.
+/// U = O alone, V = O alone, and both: `PointAtInfinity` from both verifiers. U and V alone
+/// test each identity check on its own. README key, sk = 190.
 #[test]
 fn identity_u_or_v_is_a_point_error() {
     // U = 190*G - pk = O; V = 190*H - G is not.
@@ -220,4 +220,19 @@ fn longer_alpha_panics() {
 fn rust_encoding_collision_does_not_verify() {
     let _ = ECVRFImpl::new(readme_pk())
         .verify(readme_proof(), [RUST_COLLISION_PARTNER_OF_42].span());
+}
+
+// The public `hash_to_curve` panics on a hint that does not fit, as at f0a6d10, where `verify`
+// called it. `verify` now calls a private function, so these test the public one directly.
+
+#[test]
+#[should_panic(expected: 'Option::unwrap failed.')]
+fn public_hash_to_curve_panics_on_a_wrong_hint() {
+    let _ = hash_to_curve(readme_pk(), [42].span(), readme_proof().sqrt_ratio_hint + 1);
+}
+
+#[test]
+#[should_panic(expected: 'Option::unwrap failed.')]
+fn reference_hash_to_curve_panics_on_a_wrong_hint() {
+    let _ = reference::hash_to_curve(readme_pk(), [42].span(), readme_proof().sqrt_ratio_hint + 1);
 }

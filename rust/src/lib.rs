@@ -29,12 +29,13 @@ pub fn generate_public_key(
 
 #[cfg(test)]
 mod tests {
-    use ark_ff::{PrimeField, UniformRand};
+    use ark_ff::{One, PrimeField, UniformRand, Zero};
+    use ark_std::rand::Rng;
     use starknet_crypto::Felt;
 
     use crate::{
-        field_element_from_base_field, field_element_from_scalar_field, generate_public_key,
-        BaseField, ScalarValue, SecretKey, StarkVRF,
+        error::Error, field_element_from_base_field, field_element_from_scalar_field,
+        generate_public_key, BaseField, ScalarField, ScalarValue, SecretKey, StarkVRF,
     };
 
     fn felt(dec: &str) -> Felt {
@@ -116,6 +117,45 @@ mod tests {
             let v = BaseField::rand(&mut rng);
             let bytes = field_element_from_base_field(&v).to_bytes_be();
             assert_eq!(BaseField::from_be_bytes_mod_order(&bytes), v);
+        }
+    }
+
+    /// Random keys in [1, n) and alphas of every length from 0 to 40 (a fixed-seed
+    /// `test_rng`, so the cases are the same on every run): each proof verifies, and it no
+    /// longer does for an alpha with one element changed, for c ± 1 or for s ± 1.
+    #[test]
+    fn proofs_verify_and_tampered_ones_do_not() {
+        const CASES: usize = 2 * 41; // each alpha length from 0 to 40, twice
+        let mut rng = ark_std::test_rng();
+        for i in 0..CASES {
+            let sk = loop {
+                let sk = ScalarField::rand(&mut rng);
+                if !sk.is_zero() {
+                    break sk;
+                }
+            };
+            let alpha: Vec<BaseField> = (0..i % 41).map(|_| BaseField::rand(&mut rng)).collect();
+            let secret_key = SecretKey::from_scalar(sk).unwrap();
+            let vrf = StarkVRF::new(secret_key.public_key()).unwrap();
+            let (gamma, c, s) = vrf.prove(&secret_key, &alpha).unwrap();
+            vrf.verify(&(gamma, c, s), &alpha).unwrap();
+
+            let rejected = |c: ScalarField, s: ScalarField, alpha: &[BaseField]| {
+                matches!(
+                    vrf.verify(&(gamma, c, s), alpha),
+                    Err(Error::ProofVerificationError)
+                )
+            };
+            if !alpha.is_empty() {
+                let mut other = alpha.clone();
+                other[rng.gen_range(0..alpha.len())] += BaseField::one();
+                assert!(rejected(c, s, &other), "case {i}: alpha");
+            }
+            let one = ScalarField::one();
+            assert!(rejected(c + one, s, &alpha), "case {i}: c + 1");
+            assert!(rejected(c - one, s, &alpha), "case {i}: c - 1");
+            assert!(rejected(c, s + one, &alpha), "case {i}: s + 1");
+            assert!(rejected(c, s - one, &alpha), "case {i}: s - 1");
         }
     }
 }

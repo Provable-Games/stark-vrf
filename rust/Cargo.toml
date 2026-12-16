@@ -2,6 +2,10 @@
 name = "stark-vrf"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+# tests/vectors.rs reads ../vectors and ../src, which are outside the crate: it runs in the
+# repository only, so the packaged crate leaves it out.
+exclude = ["tests/vectors.rs"]
 
 [dependencies]
 ark-ec = "0.5.0"

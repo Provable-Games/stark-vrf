@@ -1,5 +1,7 @@
 //! `try_verify` returns an error wherever `verify` panics on the hint, and otherwise
 //! gives exactly `verify`'s result.
+use core::ec::{EcPointImpl, EcPointTrait, ec_point_unwrap, stark_curve};
+use core::poseidon::hades_permutation;
 use crate::ecvrf::map_to_curve_nz;
 use crate::error::Error;
 use crate::{ECVRFImpl, Point, Proof};
@@ -86,5 +88,36 @@ fn map_to_curve_rejects_a_hint_that_does_not_fit() {
     for (u, hint, _, _) in map_vectors() {
         assert!(map_to_curve_nz(u, hint + 1).is_none());
         assert!(map_to_curve_nz(u, 0).is_none());
+    }
+}
+
+/// A deterministic sweep (a chain of Hades permutations from a fixed seed) for the claim
+/// that `try_verify` never panics. From each vector, with its hint so that H is found and the
+/// inputs reach the DLEQ check: random c and s; with them, a random gamma on the curve and a
+/// random gamma off it. And a random hint, on which `verify` would panic.
+#[test]
+fn try_verify_does_not_panic_on_a_sweep() {
+    let g = EcPointImpl::new(stark_curve::GEN_X, stark_curve::GEN_Y).unwrap();
+    let mut x = 'try_verify sweep';
+    for v in vectors() {
+        let Vector { pk, alpha, proof, beta: _, h: _, gx1_square: _ } = v;
+        let mut round = 0_u32;
+        while round != 8 {
+            let (r0, r1, r2) = hades_permutation(x, round.into(), 2);
+            x = r0;
+            let mut p = proof.clone();
+            p.c = r0;
+            p.s = r1;
+            same(pk, p.clone(), alpha, 'ERR_PROOF');
+            let (gx, gy) = ec_point_unwrap(g.mul(r2).try_into().unwrap());
+            p.gamma = Point { x: gx, y: gy };
+            same(pk, p.clone(), alpha, 'ERR_PROOF');
+            p.gamma = Point { x: r1, y: r2 };
+            same(pk, p, alpha, 'ERR_POINT');
+            let mut p = proof.clone();
+            p.sqrt_ratio_hint = r2;
+            assert_eq!(tried(pk, p, alpha), 'ERR_PROOF');
+            round += 1;
+        }
     }
 }
