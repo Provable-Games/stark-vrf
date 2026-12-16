@@ -6,6 +6,9 @@ use ark_ec::{
 use ark_ff::{BigInt, BigInteger, Fp256, MontBackend, MontConfig, MontFp, PrimeField};
 use starknet_crypto::Felt;
 
+use crate::error::{Error, Result};
+use zeroize::Zeroizing;
+
 #[derive(MontConfig)]
 #[modulus = "3618502788666131213697322783095070105623107215331596699973092056135872020481"]
 #[generator = "3"]
@@ -46,16 +49,24 @@ impl SWUConfig for StarkCurve {
 
 pub fn base_field_from_field_element(value: &Felt) -> BaseField {
     let mont = BigInt::from_bits_le(&value.to_bits_le());
+    // A felt is always below p, the base field's modulus.
     <StarkCurve as CurveConfig>::BaseField::from_bigint(mont).unwrap()
 }
 
-pub fn scalar_field_from_field_element(value: &Felt) -> ScalarField {
+/// The scalar with the felt's integer value, or `ScalarOutOfRange` if the felt is at or above
+/// the curve order n (felts go up to p - 1, and p > n).
+pub fn scalar_field_from_field_element(value: &Felt) -> Result<ScalarField> {
     let mont = BigInt::from_bits_le(&value.to_bits_le());
-    <StarkCurve as CurveConfig>::ScalarField::from_bigint(mont).unwrap()
+    <StarkCurve as CurveConfig>::ScalarField::from_bigint(mont).ok_or(Error::ScalarOutOfRange)
 }
 
+/// The felt with the same integer value as `value`: what the Cairo verifier hashes.
+///
+/// It reads the canonical value (`into_bigint`), never arkworks' internal Montgomery form,
+/// so the encoding is injective and matches Cairo.
 pub fn field_element_from_base_field(value: &BaseField) -> Felt {
-    let bytes: Vec<u8> = value.0 .0.iter().flat_map(|&x| x.to_be_bytes()).collect();
+    // The bytes may be secret (the nonce key): wiped when dropped.
+    let bytes = Zeroizing::new(value.into_bigint().to_bytes_be());
     Felt::from_bytes_be_slice(&bytes)
 }
 

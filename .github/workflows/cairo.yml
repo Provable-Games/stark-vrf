@@ -1,0 +1,62 @@
+name: Cairo
+
+on:
+  pull_request:
+    paths: &paths
+      - "src/**"
+      - "Scarb.toml"
+      - "Scarb.lock"
+      - ".tool-versions"
+      - ".github/workflows/cairo.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cairo:
+    # About a minute of build and tests: slim is the cheapest runner for it.
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Scarb from .tool-versions (2.22.0, the latest release). The package uses
+      # cairo_test, not Starknet Foundry, so `scarb test` runs the whole suite.
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          tool-versions: .tool-versions
+          scarb-lock: Scarb.lock
+          # PR caches are scoped to their merge ref; main seeds every PR.
+          cache: ${{ github.ref == 'refs/heads/main' || 'false' }}
+
+      - run: scarb fmt --check
+      - run: scarb build
+      - run: scarb test
+
+  floor:
+    # Scarb.toml declares the oldest supported compiler (`cairo-version`); build and test
+    # with it so the declared floor stays true. Formatting is checked on the current
+    # release only, since the formatter's output differs between versions.
+    name: cairo (Scarb 2.12.2 floor)
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          scarb-version: "2.12.2"
+          scarb-lock: Scarb.lock
+          cache: false
+      - run: scarb build
+      - run: scarb test

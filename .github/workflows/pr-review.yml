@@ -1,0 +1,31 @@
+name: PR Review
+
+on:
+  pull_request:
+    # converted_to_draft cancels a review in progress through the concurrency group.
+    # edited: a title, body or base change, so the review judges the current description.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Claude and Codex reviews run in the org's shared reusable workflow
+# (Provable-Games/.github), which owns routing, prompt assembly, CLI setup and
+# comment publication. Model and effort come from org Actions variables. This
+# repository supplies only .github/review-agents.json and .github/prompts/.
+jobs:
+  review:
+    # Drafts are not reviewed; marking a PR ready for review runs it.
+    if: ${{ !github.event.pull_request.draft }}
+    uses: Provable-Games/.github/.github/workflows/code-review.yml@v1
+    # A called workflow's job permissions can't exceed the caller's.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+    # Only the two review credentials, not every secret this repository can read.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      CODEX_AUTH_DOT_JSON: ${{ secrets.CODEX_AUTH_DOT_JSON }}

@@ -2,46 +2,120 @@ mod curve;
 mod ecvrf;
 pub mod error;
 pub mod hash;
+mod ladder;
+mod secret;
 
 use ark_ec::{
     short_weierstrass::{Affine, SWCurveConfig},
-    CurveConfig, CurveGroup,
+    CurveConfig,
 };
 pub use ark_ff::MontFp as ScalarValue;
 pub use curve::*;
 pub use ecvrf::*;
+pub use ladder::CtSwap;
+#[doc(hidden)]
+pub use ladder::SecretScalar;
+pub use secret::SecretKey;
 
 pub type StarkVRF = ECVRF<StarkCurve, hash::PoseidonHash>;
 
+/// `secret * G`, with the fixed-sequence ladder. `SecretKey::public_key` does the same
+/// without leaving a copy of the scalar with the caller.
 pub fn generate_public_key(
     secret: <curve::StarkCurve as CurveConfig>::ScalarField,
 ) -> Affine<StarkCurve> {
-    (StarkCurve::GENERATOR * secret).into_affine()
+    ladder::mul(&StarkCurve::GENERATOR, &ladder::SecretScalar::new(secret))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{generate_public_key, ScalarValue, StarkVRF};
+    use ark_ff::{PrimeField, UniformRand};
+    use starknet_crypto::Felt;
 
+    use crate::{
+        field_element_from_base_field, field_element_from_scalar_field, generate_public_key,
+        BaseField, ScalarValue, SecretKey, StarkVRF,
+    };
+
+    fn felt(dec: &str) -> Felt {
+        Felt::from_dec_str(dec).unwrap()
+    }
+
+    /// The vector in README.md, which the Cairo package's own test verifies
+    /// (`src/lib.cairo`): sk = 190, alpha = [42].
     #[test]
-    fn it_proves_and_verifies() {
+    fn readme_vector() {
         let secret_key = ScalarValue!("190");
         let public_key = generate_public_key(secret_key);
+        assert_eq!(
+            field_element_from_base_field(&public_key.x),
+            felt("2465182048640915825114623967805639036884813714770257338089158027381626459289")
+        );
+        assert_eq!(
+            field_element_from_base_field(&public_key.y),
+            felt("3038635738014387716559859267483610492356329532552881764846792983975787300333")
+        );
 
         let seed = &[ScalarValue!("42")];
         let ecvrf = StarkVRF::new(public_key).unwrap();
+        let secret_key = SecretKey::from_scalar(secret_key).unwrap();
+        assert_eq!(secret_key.public_key(), public_key);
         let proof = ecvrf.prove(&secret_key, seed).unwrap();
-        let sqrt_ratio_hint = ecvrf.hash_to_sqrt_ratio_hint(seed);
-        let beta = ecvrf.proof_to_hash(&proof).unwrap();
-
-        println!("public key: {public_key:?}");
-        println!("seed: 42");
-        println!("proof gamma: {}", proof.0);
-        println!("proof c: {}", proof.1);
-        println!("proof s: {}", proof.2);
-        println!("proof verify hint: {}", sqrt_ratio_hint);
-
         ecvrf.verify(&proof, seed).expect("proof correct");
-        println!("proof verified, random value = {beta}");
+
+        let (gamma, c, s) = proof;
+        assert_eq!(
+            field_element_from_base_field(&gamma.x),
+            felt("1506339363762384048749124975867331702319430609263271304275332020910807468800")
+        );
+        assert_eq!(
+            field_element_from_base_field(&gamma.y),
+            felt("36259598506905210600179635686591002688831785399437338349196739602416217657")
+        );
+        assert_eq!(
+            field_element_from_scalar_field(&c),
+            felt("2613903846701008054856365693011070443633034612733309583190565217827378733393")
+        );
+        assert_eq!(
+            field_element_from_scalar_field(&s),
+            felt("1867682679224997956048283066055885717352683300581532690215097247223135564277")
+        );
+        // Either square root verifies; the README has this one.
+        let hint = field_element_from_base_field(&ecvrf.hash_to_sqrt_ratio_hint(seed));
+        let readme_hint =
+            felt("2921944847064913001096235045564630676660517332237551444115611698074403533689");
+        assert!(hint == readme_hint || hint == Felt::ZERO - readme_hint);
+        assert_eq!(
+            field_element_from_base_field(&ecvrf.proof_to_hash(&proof).unwrap()),
+            felt("1749760720107131022781690892024891617311129198096286233628341005792224087740")
+        );
+    }
+
+    /// The encoding is the integer value, so it is injective. At f0a6d10 it read the
+    /// Montgomery limbs, and 42 shared its encoding with this element (one of 31).
+    #[test]
+    fn encoding_is_canonical_and_injective() {
+        let x = BaseField::from(42u64);
+        let partner = BaseField::from_be_bytes_mod_order(
+            &felt("3392346364374497956347324490671499683477089760589657044621514830912415596588")
+                .to_bytes_be(),
+        );
+        assert_eq!(field_element_from_base_field(&x), Felt::from(42u64));
+        assert_ne!(
+            field_element_from_base_field(&x),
+            field_element_from_base_field(&partner)
+        );
+
+        let secret_key = SecretKey::from_scalar(ScalarValue!("190")).unwrap();
+        let ecvrf = StarkVRF::new(secret_key.public_key()).unwrap();
+        let proof = ecvrf.prove(&secret_key, &[x]).unwrap();
+        assert!(ecvrf.verify(&proof, &[partner]).is_err());
+
+        let mut rng = ark_std::test_rng();
+        for _ in 0..1000 {
+            let v = BaseField::rand(&mut rng);
+            let bytes = field_element_from_base_field(&v).to_bytes_be();
+            assert_eq!(BaseField::from_be_bytes_mod_order(&bytes), v);
+        }
     }
 }

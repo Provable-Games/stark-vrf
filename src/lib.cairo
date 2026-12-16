@@ -37,3 +37,6 @@ mod tests {
         assert_eq!(expected_beta, actual_beta);
     }
 }
+
+#[cfg(test)]
+mod test_suite;

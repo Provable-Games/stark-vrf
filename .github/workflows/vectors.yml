@@ -1,0 +1,77 @@
+name: Vectors
+
+# Rust <-> Cairo cross-implementation check (vectors/ecvrf.json):
+# - the Rust prover reproduces every vector, and src/test_suite/vectors.cairo is the rendering
+#   of its live outputs (rust/tests/vectors.rs);
+# - the Cairo verifier accepts each of them, with either square root as the hint
+#   (src/test_suite/test_vectors.cairo).
+# So a prover change that Cairo would reject fails here, whichever side changed.
+on:
+  pull_request:
+    paths: &paths
+      - "rust/**"
+      - "src/**"
+      - "vectors/**"
+      - "Scarb.toml"
+      - "Scarb.lock"
+      - ".tool-versions"
+      - ".github/workflows/vectors.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  vectors:
+    # A cold Rust test build and the Cairo suite take a few minutes on one vCPU: slim fits.
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          # Swatinem/rust-cache runs `rustc -vV` from the repository root, where
+          # rust/rust-toolchain.toml doesn't apply: make the pinned toolchain the default,
+          # or the cache step fails ("no default is configured") and every run is cold.
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+          rustc --version
+          (cd "$GITHUB_WORKSPACE" && rustc --version)
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-vectors
+          workspaces: rust -> target
+          # Saved from main only (the repository's cache policy); every PR restores main's cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          tool-versions: .tool-versions
+          scarb-lock: Scarb.lock
+          cache: ${{ github.ref == 'refs/heads/main' || 'false' }}
+
+      - name: Rust prover reproduces the vectors; the Cairo vectors are its live outputs
+        working-directory: rust
+        run: cargo test --locked --test vectors
+      - name: Cairo verifier accepts the vectors
+        run: scarb test

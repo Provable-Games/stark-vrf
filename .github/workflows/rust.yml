@@ -1,0 +1,66 @@
+name: Rust
+
+on:
+  pull_request:
+    paths: &paths
+      - "rust/**"
+      # rust/tests/vectors.rs reads the shared vectors and src/test_suite/vectors.cairo.
+      - "vectors/**"
+      - "src/test_suite/vectors.cairo"
+      - ".github/workflows/rust.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  rust:
+    # One small crate (ark, starknet-crypto): a cold build and the tests take a few minutes
+    # on one vCPU, so slim, the cheapest runner, fits. Slim has no Rust toolchain; rustup
+    # installs the one rust/rust-toolchain.toml pins.
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          # Swatinem/rust-cache runs `rustc -vV` from the repository root, where
+          # rust/rust-toolchain.toml doesn't apply: make the pinned toolchain the default,
+          # or the cache step fails ("no default is configured") and every run is cold.
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+          rustc --version && cargo clippy --version
+          (cd "$GITHUB_WORKSPACE" && rustc --version)
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          workspaces: rust -> target
+          # Saved from main only (the repository's cache policy); every PR restores main's cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked

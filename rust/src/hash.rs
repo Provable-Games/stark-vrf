@@ -1,8 +1,8 @@
 use ark_ec::{short_weierstrass::SWCurveConfig, CurveConfig};
 use ark_ff::{BigInt, BigInteger, PrimeField};
-use starknet_crypto::{poseidon_hash_many, Felt};
+use starknet_crypto::PoseidonHasher;
 
-use crate::curve::{StarkCurve, field_element_from_base_field};
+use crate::curve::{field_element_from_base_field, StarkCurve};
 pub trait HashToField<Curve>
 where
     Curve: SWCurveConfig,
@@ -12,7 +12,10 @@ where
     fn new() -> Self;
     fn hash_private(&self, msg: &[Curve::BaseField]) -> BigInt<4>;
     fn hash_to_base(&self, msg: &[Curve::BaseField]) -> Curve::BaseField;
-    fn hash_to_scalar(&self, msg: &[Curve::BaseField]) -> Curve::ScalarField;
+    /// The hash as a scalar, or `None` if it is at or above the curve order n (probability
+    /// about 2^-124.8). It is never reduced mod n: the Cairo verifier compares the challenge
+    /// `c` with the hash as a felt, so a reduced `c` would not verify.
+    fn hash_to_scalar(&self, msg: &[Curve::BaseField]) -> Option<Curve::ScalarField>;
 }
 
 pub struct PoseidonHash;
@@ -23,26 +26,27 @@ impl HashToField<StarkCurve> for PoseidonHash {
     }
 
     fn hash_private(&self, msg: &[<StarkCurve as CurveConfig>::BaseField]) -> BigInt<4> {
-        let msg: Vec<Felt> = msg
-            .iter()
-            .map(field_element_from_base_field)
-            .collect();
-        let result = poseidon_hash_many(&msg);
-        BigInt::from_bits_le(&result.to_bits_le())
+        // poseidon_hash_many's sponge, absorbing one felt at a time: the inputs (secret ones
+        // for the nonce) are not copied into a heap buffer.
+        let mut hasher = PoseidonHasher::new();
+        for x in msg {
+            hasher.update(field_element_from_base_field(x));
+        }
+        BigInt::from_bits_le(&hasher.finalize().to_bits_le())
     }
 
     fn hash_to_scalar(
         &self,
         msg: &[<StarkCurve as CurveConfig>::BaseField],
-    ) -> <StarkCurve as CurveConfig>::ScalarField {
-        let mont = self.hash_private(msg);
-        <StarkCurve as CurveConfig>::ScalarField::from_bigint(mont).unwrap()
+    ) -> Option<<StarkCurve as CurveConfig>::ScalarField> {
+        <StarkCurve as CurveConfig>::ScalarField::from_bigint(self.hash_private(msg))
     }
 
     fn hash_to_base(
         &self,
         msg: &[<StarkCurve as CurveConfig>::BaseField],
     ) -> <StarkCurve as CurveConfig>::BaseField {
+        // A Poseidon output is a felt, always below p.
         let mont = self.hash_private(msg);
         <StarkCurve as CurveConfig>::BaseField::from_bigint(mont).unwrap()
     }
