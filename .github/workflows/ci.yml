@@ -9,6 +9,10 @@ name: CI
 # - `cairo`: the Cairo verifier accepts each of them, with either square root as the hint
 #   (src/test_suite/test_vectors.cairo).
 # So a prover change that Cairo would reject fails here, whichever side changed.
+#
+# `reference` checks vectors/ecvrf-v1.json, the vectors of the suite ECVRF-STARK-POSEIDON-SSWU-V1,
+# against the Python reference implementation (tools/reference/), and recomputes
+# vectors/ecvrf.json from the spec's section 20.
 on:
   # `edited` fires on a change to the PR's title, body or base. No job has a condition on the
   # event's action, so every run runs every job.
@@ -19,7 +23,7 @@ on:
   workflow_dispatch:
   schedule:
     # Weekly, so that a new RustSec advisory against the unchanged rust/Cargo.lock (`deny`)
-    # shows up without a PR.
+    # shows up without a PR, and to check the reference's digest of 10,000 proofs (`reference`).
     - cron: "17 6 * * 1"
 
 permissions:
@@ -158,12 +162,35 @@ jobs:
 
       - run: cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
 
+  reference:
+    # The Python reference implementation (tools/reference/), written from docs/SPEC.md alone:
+    # the spec's stated values, every value of vectors/ecvrf-v1.json recomputed from its inputs,
+    # and the file exactly as make_vectors.py writes it. Seconds, on the runner's own Python 3
+    # (standard library only).
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 --version
+      - run: python3 -I tools/reference/check.py
+      - run: python3 -I tools/reference/make_vectors.py --check
+      # the unversioned vectors (vectors/ecvrf.json) from the spec's section 20: this step
+      # goes with that file.
+      - run: python3 -I tools/reference/check_unversioned.py
+      # The digest of 10,000 proofs that vectors/ecvrf-v1.json records (`digest_large`): a few
+      # minutes, so only on the weekly and manual runs, not for every PR.
+      - name: The digest of 10,000 proofs
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 -I tools/reference/check.py --full
+
   ci-ok:
     # The check to require on main. It runs whatever happened to the jobs above and passes only
     # if every one of them succeeded: a failed, cancelled or skipped job fails it.
     name: ci-ok
     if: always()
-    needs: [cairo, floor, rust, deny]
+    needs: [cairo, floor, rust, deny, reference]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

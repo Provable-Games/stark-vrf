@@ -12,6 +12,10 @@ It contains two parts:
   Cairo verifier needs, and verifies proofs.
 * A Cairo package, `stark_vrf`, that verifies proofs on Starknet.
 
+The first release, 0.1.0, will implement the versioned suite `ECVRF-STARK-POSEIDON-SSWU-V1`,
+specified in [docs/SPEC.md](docs/SPEC.md), which changes every proof and output. The
+unversioned construction, which the rest of this README describes, does not implement it.
+
 ## Changes from upstream
 
 * **Toolchain:** Rust 1.100.1, and the Rust dependencies updated within their existing version
@@ -241,6 +245,10 @@ crypto-bigint only in its RFC 6979 nonce generator, which this crate never calls
 
 ## Test vectors
 
+`vectors/ecvrf-v1.json` holds the test vectors of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`
+(`docs/SPEC.md`, section 18), written and checked by the reference implementation in
+`tools/reference/`; the rest of this section is about `vectors/ecvrf.json`, the unversioned construction's vectors.
+
 `vectors/ecvrf.json` has 16 proof vectors (both SSWU branches, alphas of 0 to 31 felts), each
 with its secret key, so other implementations can check their prover too, and three
 `map_to_curve` vectors (an input u and its point, with no key), including the exceptional
@@ -312,6 +320,11 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 
 # Dependencies, at the repository root (cargo-deny 0.22.3)
 cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+
+# The reference implementation and its vectors, at the repository root (tools/reference/)
+python3 -I tools/reference/check.py
+python3 -I tools/reference/make_vectors.py --check
+python3 -I tools/reference/check_unversioned.py
 ```
 
 The Cairo tests are in `src/test_suite/`: the vectors, `try_verify`, a differential test of the
@@ -333,9 +346,9 @@ pushed to, and when its title, body or base is edited), on pushes to `main`, wee
 new advisory against an unchanged `rust/Cargo.lock` shows up) and on demand. GitHub starts no
 `pull_request` run while the PR has a merge conflict, or for an edit made with a workflow's
 `GITHUB_TOKEN`. Every run runs all its jobs: `cairo`, `floor` (Scarb 2.12.2: build and test),
-`rust` and `deny`, as above, and `ci-ok`, which passes only if all four succeeded. `main`'s
-ruleset should require `ci-ok` and require branches to be up to date before merging, since a
-PR's run isn't repeated when another PR merges into `main`.
+`rust`, `deny` and `reference`, as above, and `ci-ok`, which passes only if all five
+succeeded. `main`'s ruleset should require `ci-ok` and require branches to be up to date before
+merging, since a PR's run isn't repeated when another PR merges into `main`.
 
 **Dependabot** (`.github/dependabot.yml`) proposes updates weekly, as one grouped pull request
 for the GitHub Actions and one for the Cargo dependencies, except semver-major updates of
