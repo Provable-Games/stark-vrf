@@ -50,6 +50,11 @@ components (their Section 4), and their Section 8.g is reported to exclude IRTF-
 documents from that grant. So this copy asserts no license for the quoted routine, and the
 MIT License in LICENSE doesn't cover it: it is only attributed.
 
+The `not_implemented!` macro in `rust/src/ct/secret.rs` follows `assert_not_impl_any!` from the
+crate static_assertions (https://github.com/nvzqz/static-assertions-rs), its technique and its
+item names, used under the MIT License (the terms in LICENSE): Copyright (c) 2017 Nikolai
+Vazquez.
+
 Modifications (2026, Provable Games, Inc)
 -----------------------------------------
 They are the commits on top of f0a6d10 in this repository's history.
@@ -59,10 +64,10 @@ The encoding fix and hardening:
   fixed-sequence ladder and Fermat inversion for secret scalars, and a `SecretKey` type that
   is wiped on drop; validation of keys, points and felts with errors instead of panics;
   formatting and lint fixes; tests; rust-toolchain.toml.
-- Cairo (src/): a cheaper `verify` with unchanged behavior; a new `try_verify`; `felt252_div`
-  re-exported instead of redeclared; doc comments; tests in src/test_suite/, including a
-  test-only copy of the upstream verifier (reference.cairo). src/math.cairo and
-  src/error.cairo are unchanged.
+- Cairo (src/): a cheaper `verify` with unchanged behavior; a variant of it that returns an
+  error instead of panicking; `felt252_div` re-exported instead of redeclared; doc comments;
+  tests in src/test_suite/, including a test-only copy of the upstream verifier.
+  src/math.cairo and src/error.cairo are unchanged.
 - Scarb.toml: `cairo-version` replaces `cairo_version`. .tool-versions: Scarb 2.22.0.
 - Added: vectors/ (cross-implementation test vectors), .github/ (CI and review workflows),
   LICENSE, NOTICE. README.md: rewritten usage and security notes.
@@ -72,7 +77,8 @@ Maintenance, CI and packaging:
   `prove` returns an error for a zero nonce; more of the nonce's temporaries are wiped;
   `ECVRF::new` requires a curve with cofactor 1 at compile time; more tests. rust/Cargo.toml:
   `license = "MIT"`, a description, the repository URL, LICENSE and NOTICE in the package
-  (rust/LICENSE and rust/NOTICE link to them), and tests/vectors.rs left out of it.
+  (rust/LICENSE and rust/NOTICE link to them), and a test file that reads outside the crate
+  left out of it.
 - Cairo: more tests, and gas tests (src/test_suite/test_gas.cairo) with a snapshot of their
   estimates (.gas-snapshot). Scarb.toml: version 0.1.0, and homepage, repository and
   documentation at https://github.com/Provable-Games/stark-vrf. The verifier is unchanged.
@@ -81,3 +87,27 @@ Maintenance, CI and packaging:
   gas snapshot check, and the AI review workflow, for PRs by Provable Games members, pinned to
   a commit, with its tool setup script (.github/scripts/).
 - README.md, NOTICE and the review prompts (.github/prompts/): revised.
+
+The suite, and release 0.1.0:
+- docs/SPEC.md: the specification of the suite ECVRF-STARK-POSEIDON-SSWU-V1, which this
+  version implements. Every proof and output changes.
+- Rust: the suite's prover and verifier on the crate's own constant-time arithmetic
+  (rust/src/ct/: the fields, Poseidon, the curve, the ladder and the map), with the material
+  above; a new API (`SecretKey`, `verify`, `Felt`, `Point`, `Proof`); arkworks and
+  starknet-crypto only as the tests' oracles; tests against the vectors, a differential corpus
+  (rust/src/differential.rs) and mutation testing (rust/.cargo/mutants.toml); the constant-time
+  checks in rust/ct-tests/; version 0.1.0.
+- Poseidon's round constants: tools/poseidon_constants.py derives the 107 optimized round
+  constants in rust/src/ct/poseidon.rs from the permutation's round keys, `K[r][j] =
+  SHA-256("Hades" || decimal(3r + j)) mod p` (docs/SPEC.md, section 3.1), and prints that
+  table. CI checks that the table equals its output.
+- Cairo: the suite's verifier, with typed errors, the check order of the specification and no
+  panics; the non-panicking variant, the public proof-to-hash, `math::sqrt_ratio` and the
+  `felt252_div` re-export removed; tests against the vectors and the differential corpus, and
+  gas tests; version 0.1.0.
+- Added: tools/ (a Python reference implementation of the suite, the vectors' Cairo rendering,
+  the differential corpus, a mutation runner for the Cairo verifier and the derivation of the
+  Poseidon round constants), vectors/ecvrf-v1.json (replacing vectors/ecvrf.json),
+  CHANGELOG.md, and CI jobs and workflows for all of these (.github/workflows/,
+  .github/scripts/).
+- README.md and NOTICE: revised.

@@ -4,29 +4,78 @@
 
 This repository implements a verifiable random function (VRF) in the shape of
 [RFC 9381](https://datatracker.ietf.org/doc/html/rfc9381)'s ECVRF, on the Stark curve with the
-Poseidon hash, for efficient verification on Starknet.
+Poseidon hash, for efficient verification on Starknet: the versioned suite
+`ECVRF-STARK-POSEIDON-SSWU-V1`, specified in [docs/SPEC.md](docs/SPEC.md).
 
 It contains two parts:
 
-* A Rust crate, `stark-vrf` (in `rust/`), that makes proofs and the square-root hints the
-  Cairo verifier needs, and verifies proofs.
+* A Rust crate, `stark-vrf` (in `rust/`), that makes proofs, with a prover designed to run in
+  constant time (see [Side channels](#side-channels-rust-prover) for what that rests on), and
+  verifies them.
 * A Cairo package, `stark_vrf`, that verifies proofs on Starknet.
 
-The first release, 0.1.0, will implement the versioned suite `ECVRF-STARK-POSEIDON-SSWU-V1`,
-specified in [docs/SPEC.md](docs/SPEC.md), which changes every proof and output. In this
-repository, the Rust crate (the usage below) and the Cairo verifier (see
-[Verification in Cairo](#verification-in-cairo)) already implement the suite; the sections that
-don't say otherwise still describe the unversioned construction.
+Both are version 0.1.0, this repository's first release. They run the same checks in the same
+order, so they give every input the same result: the same output, or the same error. They
+share no proof or output with upstream (see [Compatibility](#compatibility)). An external review of the
+suite is pending: a change to the construction after it would be a new suite version, with new
+outputs.
 
 ## Changes from upstream
 
+### The suite
+
+The suite `ECVRF-STARK-POSEIDON-SSWU-V1` ([docs/SPEC.md](docs/SPEC.md)), which addresses four
+limitations of the unversioned construction, the one upstream implements. Every proof and
+output changes (see [Compatibility](#compatibility)).
+
+* **Domain separation:** a suite string, `ECVRF-STARK-POSEIDON-SSWU-V1`, and four
+  domain-separation tags (DSTs), one felt at the head of each hash: encode to curve, the
+  nonce, the challenge and the output (the specification, section 4). The unversioned
+  construction had no suite string, and kept its hashes apart with the small tags 1, 2 and 3.
+* **The nonce is bound to the key and to H:** `k = Hash(DST_NONCE, x, H.x, H.y)`, rejected
+  outside `[1, n)` (section 8). It used to depend on neither the public key nor H, and only
+  a check in `prove` kept a wrong public key from revealing the secret key.
+* **Canonical proofs:** `s` must be below the group order n, and only the canonical
+  square-root hint verifies (its sign rule is in section 6.3), so a third party can no longer
+  turn a valid proof into another one (section 13).
+* **Typed errors, and no panics:** Cairo's and Rust's `verify` return the output or one of
+  the same five errors, from the same checks in the same order (sections 12 and 14). Cairo's
+  `verify` no longer panics on a bad hint, so `try_verify` is removed.
+* **No public proof-to-hash:** the output, beta, comes only from `prove` and `verify`.
+  `proof_to_hash` used to hash a gamma that nothing had checked.
+* **A constant-time prover:** the crate's own arithmetic (the two fields, Poseidon, the curve
+  and the map), with blinded scalar multiplications, masks instead of branches and wiping
+  (section 16.6), and, beyond what the specification requires, Arm's data-independent timing
+  (see [Side channels](#side-channels-rust-prover)). It replaces arkworks and starknet-crypto,
+  which are now only the tests' oracles: the published crate depends on `rand_core` and
+  `zeroize` alone.
+* **The cached public key:** `SecretKey` computes `Y = x G` once, when it is made. `prove`
+  takes no public key, so a mismatched one can't be passed.
+* **A new Rust API** (section 15.2), for the Stark curve only: `SecretKey`, `verify`, and the
+  crate's own `Felt`, `Point` and `Proof`, laid out as the Cairo verifier's. No arkworks type
+  is in it.
+* **A specification, a reference implementation and new vectors:** `docs/SPEC.md`; a Python
+  implementation written from it alone (`tools/reference/`); and `vectors/ecvrf-v1.json`,
+  which the reference writes and both implementations reproduce. The unversioned
+  construction's vectors are removed.
+* **More checks:** a differential corpus of Rust proofs and their mutated variants, on which
+  Rust, Cairo and the reference must agree; mutation testing of the Rust crate and of the
+  Cairo verifier; an assembly check of the constant-time code; dudect timing tests (see
+  [Development](#development)).
+* **Gas:** Cairo's `verify` costs 3,442 to 10,582 less than the unversioned verifier's as
+  optimized below (alpha of 1 to 6 felts),
+  and `hash_to_curve` 5,290 less (3 felts), though it now checks the key first (see
+  [Gas](#gas)).
+
+### Before the suite
+
+Fixes, hardening and maintenance of the unversioned construction:
 * **Toolchain:** Rust 1.100.1, and the Rust dependencies updated within their existing version
   requirements (arkworks stays 0.5). The crate declares `license = "MIT"` and its package
   includes LICENSE and NOTICE. Both packages' metadata point at this repository.
 * **A zero nonce is an error:** `prove` returns `ScalarOutOfRange` instead of a proof that no
   verifier accepts.
-* **More wiping** of the prover's secret temporaries (see
-  [Side channels](#side-channels-rust-prover)).
+* **More wiping** of the prover's secret temporaries.
 * **Cofactor 1 is enforced:** `ECVRF::new` fails to build for a curve whose cofactor isn't 1.
 * **More tests:** a `try_verify` no-panic sweep in Cairo, property tests of `prove` and
   `verify` in Rust, the square-root hint at u = 0, and gas tests with a committed snapshot.
@@ -36,10 +85,11 @@ don't say otherwise still describe the unversioned construction.
   the encoding was many-to-one. It now hashes their integer values.
 * **Cross-implementation test vectors** (`vectors/ecvrf.json`), checked by the Rust and Cairo
   test suites and by CI.
-* **A cheaper Cairo `verify`**: 38% to 46% less L2 gas (see [Gas](#gas)), with the same
-  results, errors and panics as upstream, checked against a test-only copy of the upstream
-  verifier.
-* **`try_verify` in Cairo**, which returns an error where `verify` panics.
+* **A cheaper Cairo `verify`**: 38% to 46% less L2 gas than upstream's, through a contract call,
+  with the same results, errors and panics as
+  upstream, checked against a test-only copy of the upstream verifier.
+* **`try_verify` in Cairo**, which returned an error where `verify` panicked (removed with the
+  suite, whose `verify` doesn't panic).
 * **The Rust prover's secret handling**: a fixed-sequence ladder for scalar multiplications
   by secrets, and a `SecretKey` type that is wiped on drop.
 * **Validation in Rust** of keys, points and felts, which returns errors instead of panicking.
@@ -47,6 +97,28 @@ don't say otherwise still describe the unversioned construction.
 
 ### Compatibility
 
+* **0.1.0 and upstream share no proof or output.** Every value changes: u, H, the hint, gamma,
+  the nonce, c, s and beta (`docs/SPEC.md`, section 20). A proof of one verifies under the
+  other only by chance, with negligible probability, and the outputs are unrelated. A key
+  keeps its public key, `Y = x G`. Upgrade the prover and the verifier together.
+* **The Cairo API changes:**
+  * `verify` still returns `Result<felt252, Error>`, but `Error`'s variants are new:
+    `InvalidPublicKey`, `InvalidPoint`, `InvalidScalar`, `InvalidHint` and
+    `ProofVerificationError` (`PointAtInfinity` is removed). It returns `Err(InvalidHint)`
+    where it panicked.
+  * There is no `try_verify` (this fork had one before the suite): `verify` no longer panics.
+  * `proof_to_hash` is no longer public: use the beta that `verify` returns.
+  * `hash_to_curve` returns `Err(InvalidHint)` where it panicked, and checks the key first
+    (`Err(InvalidPublicKey)`).
+  * `math::sqrt_ratio` and the re-export of `felt252_div` in `ecvrf` are removed.
+  * The input parameter is now `alpha` in both functions: `verify`'s was `seed`, and
+    `hash_to_curve`'s was `a`. Only callers that pass it by name need the new name.
+* **The Rust API changes:** the crate is for the Stark curve only, with felts at the boundary
+  (`docs/SPEC.md`, section 15.2). `ECVRF`, `StarkVRF`, `ScalarValue!`, `generate_public_key`,
+  `hash_to_sqrt_ratio_hint`, `proof_to_hash` and the arkworks types are gone.
+  `SecretKey::generate` or `SecretKey::from_bytes_be` makes a key, `SecretKey::prove` a proof
+  and its beta, and `verify` returns beta. `Felt` is the crate's own type, the proof carries
+  its hint, and the errors are those of section 14.
 * **Upstream's Rust proofs:** proofs made by upstream's Rust crate from `fe2ff71` to
   `f0a6d10` used the broken encoding, so the Cairo verifier rejected them. Before `fe2ff71`, the
   same crate version used a correct encoding: the README vector from then is the unversioned construction's example
@@ -55,69 +127,77 @@ don't say otherwise still describe the unversioned construction.
 
 ## Usage
 
-### Proof generation (Rust)
-
-The example's RNG needs these dependencies; any `rand_core` 0.10 `CryptoRng` will do:
+### Rust
 
 ```toml
 [dependencies]
-stark-vrf = { git = "https://github.com/Provable-Games/stark-vrf" }
+stark-vrf = { git = "https://github.com/Provable-Games/stark-vrf", tag = "v0.1.0" }
+# for the example's RNG
 getrandom = { version = "0.4", features = ["sys_rng"] }
 rand_core = "0.10"
 ```
 
 ```rust
-use stark_vrf::{Felt, Point, Proof, SecretKey};
+use stark_vrf::{verify, Felt, SecretKey};
 
-fn prove() -> stark_vrf::Result<(Point, Proof, Felt)> {
+fn main() -> Result<(), stark_vrf::Error> {
     // Any cryptographically secure RNG (`rand_core::CryptoRng`); here the operating
-    // system's, through getrandom.
+    // system's, through getrandom 0.4 with its `sys_rng` feature.
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    // Or `SecretKey::from_bytes_be(&bytes, &mut rng)?` for a key x in [1, n). The key is
-    // wiped when dropped, can't be cloned or printed, and computes its public key once.
-    let secret_key = SecretKey::generate(&mut rng);
-    let public_key = secret_key.public_key();
-
-    // alpha is a sequence of felts. The RNG only blinds the computation: the proof and
-    // beta depend on the key and alpha alone.
+    let key = SecretKey::generate(&mut rng);
     let alpha = [Felt::from(42u64)];
-    let (proof, beta) = secret_key.prove(&alpha, &mut rng)?;
-    // Publish the public key and the proof (with alpha); beta is the VRF output.
-    Ok((public_key, proof, beta))
+    let (proof, beta) = key.prove(&alpha, &mut rng)?;
+    assert_eq!(verify(&key.public_key(), &alpha, &proof)?, beta);
+    Ok(())
 }
 ```
 
-`prove` returns the proof and its output, beta, after checking that the proof verifies.
-The proof carries its `sqrt_ratio_hint`, the square root the Cairo verifier would otherwise
-compute; only the canonical one verifies. The prover's side-channel requirements and
-countermeasures are in the specification, section 16.6.
+* **`SecretKey`** holds the secret key `x`, an integer in `[1, n)`, and its public key `Y`,
+  computed once, when the key is made.
+  * `SecretKey::generate(rng)` draws a new key. `rng` must be cryptographically secure.
+  * `SecretKey::from_bytes_be(&bytes, rng)` takes 32 big-endian bytes, and returns
+    `InvalidSecretKey` unless they are an integer in `[1, n)`.
+  * `public_key()` returns `Y`.
+  * `prove(&alpha, rng)` returns the proof and its output, beta, after checking that the
+    proof verifies (`SelfCheckFailed` otherwise, which only a fault causes). With probability
+    about 2^-124.8 per input it returns `NonceOutOfRange`, and then does so on every call for
+    that key and alpha, since the nonce is deterministic. `verify` doesn't check how a nonce
+    was made (the specification, section 8): a proof with another nonce would still verify.
+  * The key can't be cloned, copied or printed (its `Debug` prints `SecretKey(..)`), and is
+    wiped when dropped.
+* **The RNG only blinds** in `from_bytes_be` and `prove`: the proof and beta depend on the key
+  and alpha alone, whatever it returns.
+* **`verify(&public_key, &alpha, &proof)`** returns beta, the felt that `prove` returned, or the
+  error of the first check that fails, in the order of the table below. It never panics.
+* **[`Felt`](rust/src/felt.rs)** holds a field element as its canonical 32 big-endian bytes,
+  below the Stark prime: `from_bytes_be` (`None` at or above it), `to_bytes_be`, `from_hex`,
+  `Display`, `From<u64>` and `From<u128>`. It converts to other felt types (for example
+  `starknet-types-core`'s) through its bytes.
+* **`Point`** (`x`, `y`) and **`Proof`** (`gamma`, `c`, `s`, `sqrt_ratio_hint`) have public
+  `Felt` fields, in the layout of the Cairo verifier's `Point` and `Proof`. The hint is the
+  square root the Cairo verifier would otherwise compute; only the canonical one verifies.
+* **`enable_dit()`** sets Arm's data-independent timing (PSTATE.DIT) on the calling thread and
+  leaves it set, and returns whether it did: `false` on other architectures and on Arm CPUs
+  without FEAT_DIT, where it changes nothing (see
+  [Side channels](#side-channels-rust-prover)).
 
-### Verification and the output (Rust)
+On an x86_64 VM (Intel Xeon, KVM), one thread: `prove` takes about 1.2 ms, `verify` 0.45 ms
+and a key 0.15 ms (`cargo run --release --bin timing` in `rust/ct-tests`).
 
-```rust
-use stark_vrf::{verify, Felt, Point, Proof};
+### Cairo
 
-// The verifier has the public key, alpha and the proof.
-fn output(public_key: &Point, alpha: &[Felt], proof: &Proof) -> stark_vrf::Result<Felt> {
-    verify(public_key, alpha, proof)
-}
+```toml
+[dependencies]
+stark_vrf = { git = "https://github.com/Provable-Games/stark-vrf", tag = "v0.1.0" }
+
+# for `scarb test`, which the example below uses: a dependency's dev-dependencies
+# don't carry over to its consumers
+[dev-dependencies]
+cairo_test = "2.12.2"
 ```
 
-`verify` returns beta, the same felt that `prove` returned, or the first check that failed,
-in this order, as the suite's Cairo verifier does: `InvalidPublicKey` (the key is not a point of the
-curve), `InvalidPoint` (gamma is not), `InvalidScalar` (`s` is not below the group order),
-`InvalidHint` (the hint is not the canonical square root), `ProofVerificationError` (the
-proof doesn't verify). It never panics. There is no `proof_to_hash`: beta comes only from
-`prove` and `verify`.
-
-[`Felt`](rust/src/felt.rs) holds a field element as its canonical 32 big-endian bytes, below
-the Stark prime; it converts to other felt types (for example `starknet-types-core`'s) through
-`to_bytes_be` and `from_bytes_be`, and parses and prints hex (`Felt::from_hex`, `Display`).
-
-### Verification in Cairo
-
-The Cairo verifier implements the suite `ECVRF-STARK-POSEIDON-SSWU-V1` (`docs/SPEC.md`), as the
-Rust crate in this repository does: it accepts the Rust prover's proofs.
+The package supports Cairo 2.12.2 and later (`cairo-version` in `Scarb.toml`). The example is a
+test: in your package's `src/lib.cairo`, put it in a `#[cfg(test)] mod tests { ... }`.
 
 ```cairo
 use stark_vrf::ecvrf::{ECVRFImpl, Point, Proof};
@@ -152,8 +232,13 @@ fn ecvrf_verify() {
 }
 ```
 
-`verify` never panics. It runs the checks of `docs/SPEC.md`, section 12, in this order, and
-the first that fails decides the error:
+`hash_to_curve(pk, alpha, sqrt_ratio_hint)` (in `stark_vrf::ecvrf`) returns the point H of
+`verify`'s step 4, as `Result<EcPoint, Error>`: it runs steps 1 and 4, in that order.
+
+### The checks, in Cairo and in Rust
+
+`verify` never panics. It runs the checks of `docs/SPEC.md`, section 12, in this order, and the
+first that fails decides the error:
 
 | Step | Check | Error |
 | --- | --- | --- |
@@ -166,67 +251,59 @@ the first that fails decides the error:
 | 7 | The challenge c equals the hash of `DST_CHALLENGE`, pk, H, gamma, U and V, as felts | `Error::ProofVerificationError` |
 
 If every check passes, it returns `Ok(beta)`. A proof for another alpha almost always fails at
-step 4.
+step 4. `verify` checks that the public key is a point of the curve, not that it is the key
+the application expects: keep it, and compare it, as the example's comment says.
 
 ## Security notes
 
-These notes describe the unversioned construction. The Rust crate and the Cairo verifier in this
-repository implement `ECVRF-STARK-POSEIDON-SSWU-V1`: for them, see
-`docs/SPEC.md`, sections 13 (canonical proofs: the hint is unique and `s` must be below n, so a
-third party can't turn a valid proof into another; the key holder can still make many, one
-per nonce, all with the same beta, so key on alpha or beta, never on proof bytes) and 16
-(security notes), and the check order above.
+The analysis is in `docs/SPEC.md`, sections 13 and 16. In short:
 
-* **Proofs are malleable, outputs are not.** Several encodings of a proof verify to the same
-  beta: the key holder can make any number of `(c, s)` pairs for the same gamma; and in Cairo,
-  anyone can negate the `sqrt_ratio_hint`, and `s + n` also verifies when `s < p - n`
-  (probability about 2^-124.8 for an honest proof). Beta is unique for a key and seed, since
-  gamma is checked to be `sk * H`. Don't use proof bytes as identifiers, nullifiers or replay
-  keys: key on the seed or on beta.
-* **`proof_to_hash` verifies nothing.** In Cairo and in Rust it hashes gamma, which can be any
-  point (Cairo doesn't even check that it is on the curve), so a rejected proof can still give
-  the right value: trust it as the VRF output only after verification accepts the same proof.
-  In Cairo, use the beta that `verify` or `try_verify` returned; in Rust, call `proof_to_hash`
-  after `verify` returned `Ok(())`.
-* **The nonce is not bound to the public key or H.** The prover's nonce is
-  `k = Poseidon(SWU(sk).x, SWU(sk).y, seed...)`, without a domain tag. This is safe only
-  because `prove` checks that the `ECVRF`'s public key is `sk * G` (`InvalidSecretKey`
-  otherwise): with two public keys for one nonce, the two proofs would reveal
-  `sk = (s1 - s2) / (c1 - c2)`. Keep that check if you change the prover. RFC 9381
-  (section 5.4.2.2) derives the nonce from a secret-derived prefix and H instead, with no
-  domain tag.
-* **The nonce is never 0.** `prove` returns `ScalarOutOfRange` when the nonce hash is 0
-  (probability about 2^-251), as it does for a hash at or above n.
-* **No suite string or domain-separation tag.** The hashes are
-  `u = Poseidon(pk.x, pk.y, 1, seed...)` for hash-to-curve,
-  `c = Poseidon(2, pk, H, gamma, U, V, 0)` for the challenge and
-  `beta = Poseidon(3, gamma, 0)`, instead of RFC 9381's suite string and front and back
-  bytes. The tags 1, 2 and 3 and the fixed lengths of the challenge and beta inputs keep the
-  three hashes apart: an input of one equals an input of another only for a public key whose x
-  is 2 or 3. Outputs are not interchangeable with any RFC 9381 suite. The challenge is a full
-  Poseidon output rather than RFC 9381's 128 bits, and beta is a felt.
-* **Hash-to-curve** is RFC 9380's simplified SWU `map_to_curve` with Z = 19, applied once to
-  the Poseidon output (the `encode_to_curve` shape RFC 9381 uses). A wrong hint can't change
-  H: Z is a non-residue, so only one branch can fit, and its two roots give the same point.
-* **Cofactor 1 only.** The Rust `ECVRF` is generic over the curve, but correct only for a curve
-  with cofactor 1, as the Stark curve has: H is the map's point with no cofactor clearing, and
-  `proof_to_hash` hashes gamma itself, where RFC 9381 hashes cofactor * gamma. `ECVRF::new`
-  asserts at compile time that the cofactor is exactly `[1]`, so any other fails
-  `cargo build` (but not `cargo check`).
-
-**Planned before the suite, done in this repository.** The README listed four limitations for
-a future, versioned release: the prover's field arithmetic wasn't fully constant time; the nonce wasn't
-bound to H or to a domain tag; there was no suite string or domain-separation tag; and proofs
-were malleable. The suite `ECVRF-STARK-POSEIDON-SSWU-V1` (`docs/SPEC.md`) addresses all four,
-and the Rust crate and the Cairo verifier in this repository implement it (for the prover, see
-[Side channels](#side-channels-rust-prover)).
+* **Proofs are canonical, except to the key holder.** The verifier accepts only `s < n` and
+  the canonical hint, and checks gamma, both points and the challenge, so no one without the
+  key can turn a valid proof into another valid one (section 13). The key holder can make any
+  number of valid proofs for one key and alpha, one per nonce, all with the same gamma and
+  beta; an honest prover is deterministic and always makes the same one. Key on alpha or on
+  beta, never on proof bytes (as identifiers, nullifiers or replay keys).
+* **The nonce is bound to the key and to H:** `k = Hash(DST_NONCE, x, H.x, H.y)`. Two keys
+  never share the nonce's input, and, barring a Poseidon collision, one key repeats a nonce
+  only for the same H; the same H gives the same gamma, c and s, so nothing leaks (section
+  16.2). `SecretKey` derives its own public
+  key, so `prove` can't be given a wrong one; with the unversioned construction's nonce, a
+  wrong one would have revealed the key.
+* **Domain separation:** the suite string `ECVRF-STARK-POSEIDON-SSWU-V1` and a tag byte make
+  the four DSTs, one at the head of each of the suite's hashes (section 4), so no input of one
+  hash is an input of another. An application that hashes its own data with Poseidon under a
+  tag of its own must make sure that the tag, as a felt, differs from the four DSTs (section
+  16.1).
+* **No public proof-to-hash:** beta comes only from `verify`, once every check passed, and from
+  `prove`. Use only that beta.
+* **What the key holder can still do** (sections 13 and 16):
+  * make many valid proofs for one input (above), but never a second beta;
+  * choose a key badly: pseudorandomness holds for a key drawn uniformly from `[1, n)`;
+    `SecretKey::generate` draws one statistically close to that, with a bias below 2^-260
+    (section 7); a chosen key such as `x = 1`, for which
+    gamma = H, may give none (section 16.3);
+  * learn every output first, and withhold a proof: a VRF makes beta unique and verifiable,
+    not hidden from the key holder.
+* **Repeated inputs give repeated outputs.** Beta is deterministic: under one key, the same
+  alpha gives the same beta, so outputs reveal repeated inputs, and anyone with the public key
+  and a proof can test guesses of alpha (section 16.4). An application that needs a new value
+  for each request must give each request a new alpha.
+* **Hash to curve** is RFC 9380's simplified SWU map with Z = 19, applied once (an
+  `encode_to_curve`, which is not uniform on the curve, as in RFC 9381's
+  `ECVRF-P256-SHA256-SSWU`). The hint can't change H: it only chooses between two roots, and
+  only the canonical one is accepted (section 6.3).
+* **Faults:** `prove` verifies every proof before it returns it (`SelfCheckFailed`), since a
+  fault in the challenge of a proof whose input was also proved correctly would reveal the key
+  (section 16.5).
+* **The Stark curve only:** the suite relies on its cofactor of 1 (H and gamma are never
+  multiplied by a cofactor), and the crate is no longer generic over curves.
 
 ## Side channels (Rust prover)
 
 `SecretKey::generate`, `SecretKey::from_bytes_be` and `prove` are written to run in constant
 time in the key, the nonce and alpha's value (alpha's length is public), as `docs/SPEC.md`,
-section 16.6, requires; the crate's documentation (Side channels) lists the assumptions this
-rests on:
+section 16.6, requires:
 
 * **The arithmetic is the crate's own** (`rust/src/ct/`): the base field and the scalar field
   in Montgomery form, with masked final subtractions and comparisons; inversion by Fermat's
@@ -246,28 +323,35 @@ rests on:
   blinding values, the nonce's hasher) are wiped when dropped, with volatile writes, and so
   are the secret values the prover names (the nonce, u, H, the hint, U and V, and the
   self-check's values); a proof that fails its self-check, and its beta, are wiped before the
-  error returns. The arithmetic's own intermediate values are not (see below).
+  error returns. The arithmetic's own intermediate values are not (see the residual risks).
   `rust/src/ct/mod.rs` states these rules. Key construction, `prove` and `verify` make no heap
   allocation (a test counts them).
 * **Arm's data-independent timing,** beyond section 16.6's requirements: on aarch64, key
   construction and `prove` set PSTATE.DIT for their duration, on CPUs with FEAT_DIT, and then
   restore it.
 
-How it is checked here:
+How it is checked:
 
-* **The assembly:** `.github/scripts/ct-asm-check.sh` builds the constant-time code (through
-  `rust/ct-tests`, which compiles `rust/src/ct/` as it is) in the release profile with one
-  codegen unit, for x86_64 and aarch64 Linux, and reads its assembly. Every function reachable
-  from the probes (key construction, `prove`, the ladders, the field operations, Poseidon and
-  the map) whose assembly is in the build may have no conditional branch beyond a reviewed
-  budget (loop counters, and a few on public values) and no indirect call; `memcpy`, the one
-  call out of the build it allows, is not checked. Each ladder must keep its loop branch, a
-  control that branches must be found, and on aarch64 the DIT switches must surround the work
-  they guard. CI's `ct-asm` job runs it, on x86_64 and on an Arm runner.
-* **Timing:** dudect (`.github/scripts/dudect.sh`, weekly and advisory, on x86_64 and Arm
-  runners): Welch's t-test between a fixed and a random class of inputs, for key
-  construction, `prove` (by key and by alpha) and the map, with arkworks' variable-time code
-  as the positive control.
+* **The assembly** (CI's `ct-asm` job, part of the `ci-ok` gate):
+  `.github/scripts/ct-asm-check.sh` builds the constant-time code (through `rust/ct-tests`,
+  which compiles `rust/src/ct/` as it is) in the release profile with one codegen unit, for
+  x86_64 and aarch64 Linux, and reads its assembly. Every function reachable from the probes
+  (key construction, `prove`, the ladders, the field operations, Poseidon and the map) may
+  have no conditional branch beyond a reviewed budget (loop counters, and a few on public
+  values) and no indirect call. Each ladder must keep its loop branch, a control that branches
+  must be found, and on aarch64 the DIT switches must surround the work they guard.
+* **dudect** (`.github/scripts/dudect.sh`, weekly and advisory, on x86_64 and Arm runners):
+  Welch's t-test between a fixed and a random class of inputs, for key construction, `prove`
+  (by key and by alpha) and the map. For those classes, |t| above 4.5 warns and above 10
+  fails; A/A runs show the noise floor and are informational, and arkworks' variable-time code
+  is the positive control, which must exceed 10.
+  One run at `CT_SCALE=1` on an x86_64 VM (Intel Xeon, KVM), on one core: max |t| 2.27 over
+  the constant-time classes, 1.96 over the A/A runs, and 730 to 5,287 for the controls. It
+  measured the prover before its last changes to wiping (the nonce's hasher finished in
+  place, the nonce and the key filled in place), which change the code it times; the weekly
+  run measures the code as released. It
+  has not run on aarch64 yet, where its timer is the virtual counter (1 GHz on CI's Arm
+  runner) instead of the cycle counter.
 * **Tests:** `compile_fail` doctests (the key can't be cloned, copied or printed), wiping on
   drop, the allocation count, a self-check that catches injected faults, and outputs that
   don't depend on the RNG.
@@ -284,19 +368,20 @@ What remains:
   which can inline this crate into its callers) makes other machine code, which nothing here
   checks. The check reads branches and calls only, not memory addresses (the code indexes no
   memory by a secret) or instruction timing.
-* **Timing on hardware is unverified.**
+* **Timing on hardware is unverified** beyond dudect's runs: the one above and the weekly runs
+  on CI's shared runners. dudect is statistical, and noisy machines can hide a small leak.
 * **DIT on aarch64:** Arm guarantees that data-processing instructions' timing doesn't depend
   on their data only with PSTATE.DIT set, on CPUs with FEAT_DIT. The crate sets it only during
   key construction and `prove`; `enable_dit()` sets it for the whole calling thread, for a
-  caller that also handles the key's bytes. The switch has been checked in the assembly only,
-  not run on a CPU that has FEAT_DIT. Without it, constant time on Arm rests on how the core
-  is built.
+  caller that also handles the key's bytes. On CI's Arm runner (`ubuntu-24.04-arm`, a
+  Neoverse-N2 in the runs so far), `/proc/cpuinfo` doesn't list `dit`, so the switch has been
+  checked in the assembly only, not run on a CPU that has FEAT_DIT. Without it, constant time
+  on Arm rests on how the core is built.
 * **Wiping is best effort.** It covers the variables and buffers the code keeps secrets in.
   The arithmetic's intermediate values (a field operation's limbs, a point addition's or a
   Poseidon round's sums, a ladder step, the map's intermediates) and the copies the compiler
-  makes on its own, in registers and stack spill slots, stay until overwritten; moving a
-  `SecretKey` leaves its old bytes behind (box it to keep it in one place); and the caller's
-  copies of the key's bytes are the caller's to wipe.
+  makes on its own, in registers and stack spill slots, stay until overwritten; moving a `SecretKey` leaves its old bytes behind (box it to keep it in one
+  place); and the caller's copies of the key's bytes are the caller's to wipe.
 * **The RNG only blinds.** A broken RNG, even one that returns only zeros, costs the blinding,
   not correctness: outputs never depend on it, and `prove` never loops on it.
   `SecretKey::generate` draws the key itself from the RNG, which must then be cryptographically
@@ -306,45 +391,86 @@ Before you expose the prover's timing to an attacker who can time many proofs fr
 (for example through a public proving service), measure it on your own hardware and build.
 
 The published crate's dependencies are `rand_core` and `zeroize`. `rust/deny.toml` ignores two
-advisories, both against test oracles only (the crate's dev-dependencies):
-`RUSTSEC-2026-0387` (crypto-bigint, through starknet-crypto, whose code that uses it the tests
-never call) and `RUSTSEC-2024-0436` (paste, unmaintained, through ark-ff).
+advisories, both against test oracles only (the crate's dev-dependencies, and the dudect
+control of `rust/ct-tests`, which is never published): `RUSTSEC-2026-0387` (crypto-bigint,
+through starknet-crypto, whose code that uses it the tests never call) and `RUSTSEC-2024-0436`
+(paste, unmaintained, through ark-ff).
 
 ## Test vectors
 
-`vectors/ecvrf-v1.json` holds the test vectors of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`
-(`docs/SPEC.md`, section 18), written and checked by the reference implementation in
-`tools/reference/`. Both implementations are checked against them:
+`vectors/ecvrf-v1.json` holds the suite's test vectors (`docs/SPEC.md`, section 18):
 
-* `rust/src/vectors.rs` checks that the Rust prover and verifier reproduce every value,
-  intermediates included, and each rejection vector's exact error.
-* `tools/render_cairo_vectors.py` renders them as `src/test_suite/vectors_v1.cairo` (CI checks
-  that the rendering is current), and `src/test_suite/test_vectors_v1.cairo` checks every value
-  the Cairo verifier computes, and every rejection's exact error.
+* 17 `map_to_curve` vectors: u, H, the branch, the canonical hint and its negation;
+* 100 proof vectors, with every intermediate value of `prove` (Y, u, H, the hint, gamma, k,
+  U, V, c, s and beta);
+* 100 rejection vectors, each with the exact error `verify` returns, some failing several
+  checks at once to pin the order;
+* 41 function-level vectors, which test single functions at cases that `prove` produces only
+  with negligible probability (a nonce hash or a challenge at or above `n`, about 2^-125 each;
+  both are valid inputs of these functions, sections 8 and 9) or that a whole proof can't
+  isolate: the nonce's range check, `s` with `c >= n`, U and V where one product is the
+  identity, and the challenge comparison;
+* two digests of proofs from a fixed, SHA-256-derived sequence of keys and alphas, each folded
+  into one felt: of 64 proofs, `0x4b090dd0b5828bd5bda5abdb934428594fc033e10fabea5e6ee297a66c0fe46`,
+  and of 10,000, `0x1a49989f90cf484594346d04d1fe6819d98517f438d8e0e15ccea71513be2c9`.
 
-After a change to the JSON, run `python3 -I tools/render_cairo_vectors.py`. The unversioned
+The reference implementation in `tools/reference/` writes them: Python, standard library only,
+written from `docs/SPEC.md` and RFC 9380 and RFC 9381 alone, without reading the Rust or Cairo
+code. It is a test oracle, slow and not constant time: never use it with a real key. Each
+implementation is checked against the vectors:
+
+* **The reference:** `python3 -I tools/reference/check.py` recomputes every value from its
+  inputs (with `--full`, the 10,000-proof digest too, in about 2 minutes), and
+  `make_vectors.py --check` checks that the file is what it writes.
+* **Rust:** `rust/src/vectors.rs` reproduces every value, intermediates included, each
+  rejection's exact error and the 64-proof digest; the 10,000-proof digest is an ignored test,
+  `vectors::digest_of_10000_proofs`, for a release build.
+* **Cairo:** `tools/render_cairo_vectors.py` renders the JSON as
+  `src/test_suite/vectors_v1.cairo` (CI checks that the rendering is current), and
+  `src/test_suite/test_vectors_v1.cairo` checks every value the verifier computes and each
+  rejection's exact error.
+
+After a change to the JSON, run `python3 -I tools/render_cairo_vectors.py`. After a change to
+the suite (a new suite version), follow `tools/reference/README.md`. The unversioned
 construction's vectors, `vectors/ecvrf.json`, are in this repository's history before the suite.
 
 ## Gas
 
-L2 gas per call of the Cairo verifier, measured with an snforge benchmark that isn't part of
-this repository: snforge 0.65.0 and Scarb 2.22.0, release profile, one call through a contract
-dispatcher (so each figure includes the contract call itself). It was measured during this copy's
-development, and holds for the unversioned verifier as it stood before the suite, which changed
-only by an inlined helper (every cairo-test estimate unchanged). For this suite's verifier, see `docs/SPEC.md`, section 19
-(cairo-test estimates; `verify` costs 3,442 to 10,582 less than the unversioned verifier's for alpha of 1
-to 6 felts, and `hash_to_curve` 5,290 less for 3 felts).
+The Cairo verifier's gas per call, from the gas tests (`src/test_suite/test_gas.cairo`): each
+test's estimate in `.gas-snapshot` minus that of `gas_setup`, which only builds the inputs.
+Each `verify` test calls it on a new `ECVRFImpl::new(pk)` and checks the result. These are
+cairo-test's estimates with Scarb 2.22.0, not L2 gas through a contract call, and they differ
+between compiler versions. The "Before" column is the unversioned verifier, measured in the same tests
+(`docs/SPEC.md`, section 19).
 
-| Call | Upstream `f0a6d10` | This copy | Change |
+| Call | Before | 0.1.0 | Change |
 | --- | ---: | ---: | ---: |
-| `verify`, alpha of 1 felt | 131,203 | 71,463 | −45.5% |
-| `verify`, alpha of 3 felts | 137,804 | 79,344 | −42.4% |
-| `verify`, alpha of 6 felts | 146,575 | 90,895 | −38.0% |
-| `proof_to_hash` | 17,283 | 9,843 | −43.0% |
-| `hash_to_curve`, alpha of 3 felts | 51,994 | 36,694 | −29.4% |
+| `verify`, alpha of 1 felt | 63,743 | 60,301 | −3,442 (−5.4%) |
+| `verify`, alpha of 3 felts | 71,624 | 64,762 | −6,862 (−9.6%) |
+| `verify`, alpha of 6 felts | 83,175 | 72,593 | −10,582 (−12.7%) |
+| `hash_to_curve`, alpha of 3 felts | 31,374 | 26,084 | −5,290 (−16.9%) |
 
-The repository's own gas check is the snapshot of cairo-test's estimates (see
-[Development](#development)), which are not L2 gas.
+`verify` saves 2,482 on its hashes, the hint's sign rule, the errors and the generator (held
+as a `NonZeroEcPoint`, no longer converted on each call), and spends 1,610 on the new `s < n`
+check. Both calls save 2,570, 5,990 or 9,710 (alpha of 1, 3 or 6 felts) by hashing u two
+felts per permutation, as `poseidon_hash_span` frames them, instead of one felt per update;
+`hash_to_curve` spends 700 on checking the key. These parts were measured on variants of the
+verifier, which the repository doesn't keep (section 19).
+
+Each rejection costs, for alpha of 3 felts, in the order of the checks:
+
+| `verify` returns | Gas |
+| --- | ---: |
+| `InvalidPublicKey` (step 1) | 6,040 |
+| `InvalidPoint` (step 2) | 7,120 |
+| `InvalidScalar` (step 3) | 8,340 |
+| `InvalidHint` (step 4) | 32,494 |
+| `ProofVerificationError`, U = O (step 5) | 44,544 |
+| `ProofVerificationError`, V = O (step 6) | 55,804 |
+| `ProofVerificationError`, c != c' (step 7) | 63,680 |
+| `Ok(beta)` | 64,762 |
+
+The map alone, at its exceptional input u = 0, costs 13,680.
 
 ## Development
 
@@ -377,12 +503,14 @@ python3 -I tools/reference/check.py
 python3 -I tools/reference/make_vectors.py --check
 python3 -I tools/render_cairo_vectors.py --check   # the Cairo tests' rendering of them
 python3 -I tools/reference/check_differential.py   # the differential corpus
+python3 -I tools/poseidon_constants.py --check     # the Rust Poseidon's round constants
 
 # Constant time, at the repository root: the release assembly (x86_64, and aarch64 cross-
-# compiled or native), and the lints of rust/ct-tests
+# compiled or native), the lints of rust/ct-tests, and dudect's self-test (no timing)
 bash .github/scripts/ct-asm-check.sh
 bash .github/scripts/ct-asm-check.sh aarch64-unknown-linux-gnu
 (cd rust/ct-tests && cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings)
+(cd rust/ct-tests && cargo run --locked --release --bin dudect -- --self-test)
 
 # Mutation testing of the lines of rust/ a change touches (cargo-mutants 27.1.0)
 bash .github/scripts/mutants.sh diff origin/main
@@ -425,8 +553,8 @@ without it) and `mutants`, as above, and `ci-ok`, which passes only if all of th
 succeeded. `main`'s ruleset should require `ci-ok` and require branches to be up to date before
 merging, since a PR's run isn't repeated when another PR merges into `main`.
 
-**Weekly checks**, also on demand (Actions, "Run workflow"), outside `ci-ok`, each a script
-that runs the same way locally:
+**Weekly checks**, also on demand (Actions, "Run workflow"), outside the `ci-ok` of pull
+requests and pushes, each a script that runs the same way locally:
 
 * `.github/workflows/weekly.yml`: dudect (`.github/scripts/dudect.sh`, advisory: the timing
   tests of the secret key, alpha and the map, an A/A run and positive controls, on x86_64 and
@@ -442,9 +570,16 @@ that runs the same way locally:
   the Cairo package or the runner, when they are opened or pushed to, and, in
   `cairo-mutations-base.yml`, when such a PR's base changes (a workflow of its own, so that
   the skipped runs of title and body edits never stand in front of a push's result).
-* `ci.yml`'s weekly run adds the digests of 10,000 proofs: `python3 -I tools/reference/check.py
-  --full` and `bash .github/scripts/cargo-test-ignored.sh vectors::digest_of_10000_proofs
-  --release`.
+* `ci.yml`'s weekly and manual runs add the digests of 10,000 proofs, as steps of its
+  `reference` and `rust` jobs, so on those runs they are part of `ci-ok`:
+  `python3 -I tools/reference/check.py --full` and
+  `bash .github/scripts/cargo-test-ignored.sh vectors::digest_of_10000_proofs --release`.
+
+**Reviews:** `.github/workflows/pr-review.yml` runs the AI review of pull requests that aren't
+drafts, from a branch of this repository (not a fork), whose author GitHub reports as a
+`MEMBER` or `OWNER` of Provable Games, with the prompts in `.github/prompts/`, and
+`.github/workflows/google-review.yml` labels their pull requests to `main` for the Gemini
+review. Neither is part of `ci-ok`.
 
 **Dependabot** (`.github/dependabot.yml`) proposes updates weekly, as one grouped pull request
 for the GitHub Actions, one for the crate's Cargo dependencies and one for `rust/ct-tests`'s,
@@ -455,5 +590,7 @@ such a bump changes the oracle code in both, and is made by hand, in both at onc
 `rust/vectors/ecvrf-v1.json` are symlinks to the root files, which cargo packages as their full
 contents only in a checkout where git created the symlinks (not with `core.symlinks=false`):
 check them in the `.crate` that `cargo package --locked` writes, and run `cargo test --locked`
-in it. For the Cairo package, check that the archive
-from `scarb package` has NOTICE beside LICENSE.
+in it. The crate's package leaves out `.cargo/` and `deny.toml` (`exclude` in
+`rust/Cargo.toml`), and `rust/ct-tests/`, a package of its own. The Cairo package leaves out
+`rust/` and `tools/` (`.scarbignore`), and adds NOTICE and CHANGELOG.md through `include` in
+`Scarb.toml`: check that the archive from `scarb package` has NOTICE beside LICENSE.

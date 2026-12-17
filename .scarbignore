@@ -1,0 +1,11 @@
+# Left out of the Cairo package that `scarb package` makes: the Rust crate, packaged on its
+# own (rust/Cargo.toml), and the development tools, with the differential corpus's JSON
+# (tools/differential/corpus.json, 3 MB). The package keeps src/, its tests included, so that
+# it builds and tests as shipped, and docs/ and vectors/, which the README and the
+# specification refer to.
+rust/
+tools/
+# In the package through `include` in Scarb.toml, which adds them whatever the walk finds; left
+# out of the walk so that no Scarb version sees them twice.
+/NOTICE
+/CHANGELOG.md

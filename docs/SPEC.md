@@ -1,6 +1,6 @@
 # ECVRF-STARK-POSEIDON-SSWU-V1: suite specification
 
-**Status:** the normative definition of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`, which stark-vrf 0.1.0, this repository's first release, implements. The implementation is in progress, in the changes that follow this document; the unversioned construction that this repository implements until then is not this suite. An external review of the suite is pending: a change to the construction after it would be a new suite version (section 4, rule 3).
+**Status:** the normative definition of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`, which stark-vrf 0.1.0 implements: its Rust prover and verifier reproduce every value of the vectors of section 18, and its Cairo verifier every value it computes (the secret key, the nonce and the prover-only function vectors are beyond a verifier). The unversioned construction is not this suite. An external review of the suite is pending: a change to the construction after it would be a new suite version (section 4, rule 3).
 
 - **What it is:** the cryptographic definition of stark-vrf 0.1.0: its Rust prover and verifier and its Cairo verifier.
 - **Audience:** reviewers who know RFC 9381 (ECVRF) and RFC 9380 (hashing to curves). It is self-contained: an implementer should need only this text, the two RFCs, and the definition of Starknet's Poseidon in section 3.
@@ -9,9 +9,10 @@
 - Section numbers were checked against Internet-Drafts on the CFRG GitHub, not against the published RFC text:
   - **RFC 9381:** against `draft-irtf-cfrg-vrf-15`, its final draft. Numbers in its "Security Considerations" are given as in draft-15.
   - **RFC 9380:** derived from the heading order of the unnumbered working copy of `draft-irtf-cfrg-hash-to-curve`. They may differ from the RFC's.
-- The values in this document were computed with a prototype, which is not part of this repository. It reproduces every value of the unversioned construction's test vectors (`vectors/ecvrf.json`, in this repository before the suite), so its Poseidon, curve and map are right.
+- The values in this document were first computed with a prototype, which is not part of this repository. It reproduces every value of the unversioned construction's test vectors (`vectors/ecvrf.json`, in this repository before the suite), so its Poseidon, curve and map are right.
   - **Normative:** the parameters of section 2, the check values of section 3 and the DSTs of section 4.
-  - **Informative:** the values new to this suite, which are the examples of sections 6.3 and 18 and this suite's figures in section 19. The reference implementation (section 18) regenerates the examples, and section 19's figures are measured on the Cairo verifier of stark-vrf 0.1.0, except those it marks as the prototype's.
+  - **Examples:** those of sections 6.3 and 18 are entries of the normative vectors, `vectors/ecvrf-v1.json`, which the reference implementation (section 18) writes and stark-vrf 0.1.0 reproduces (its Cairo verifier, the values it computes).
+  - **Informative:** the figures of section 19, measured on the Cairo verifier of stark-vrf 0.1.0, except those it marks as the prototype's.
 
 **Contents:**
 
@@ -258,7 +259,7 @@ So the hint is advice that saves the verifier a square root. It never changes `H
 - **In the first branch** (`gx1_square`), the canonical hint is `H.y` itself.
 - **In the second,** it is `H.y / (tv1 * u)`.
 
-**Example values** (informative):
+**Example values** (entries of `map_to_curve` in `vectors/ecvrf-v1.json`):
 
 | `u` | `H.x` | `H.y` | `gx1_square` | canonical hint |
 | --- | --- | --- | --- | --- |
@@ -471,11 +472,13 @@ impl SecretKey {                       // no Clone, Copy or Display; Debug print
     pub fn prove(&self, alpha: &[Felt], rng) -> Result<(Proof, Felt)>  // proof and beta
 }
 pub fn verify(pk: &Point, alpha: &[Felt], proof: &Proof) -> Result<Felt>   // beta; the checks of section 12
+pub fn enable_dit() -> bool                                                 // PSTATE.DIT for the calling thread
 ```
 
 **Notes:**
 - **In `from_bytes_be` and `prove`, the RNG only blinds** (section 16.6); it never changes an output. `generate` draws the key from its RNG, which must then be cryptographically secure (section 7).
 - **No public key is passed to `prove`.** The key derives its own `Y`, so a mismatched public key can't be passed.
+- **`enable_dit` affects only aarch64 CPUs with FEAT_DIT:** there it sets PSTATE.DIT (Arm's data-independent timing) on the calling thread, leaves it set and returns `true`. Elsewhere it changes nothing and returns `false`. Key construction and `prove` set PSTATE.DIT for their own duration anyway (the crate's own hardening, beyond what section 16.6 requires), so `enable_dit` is only for a caller that wants it for the whole thread. It is not part of the suite's definition.
 
 ---
 
@@ -594,7 +597,7 @@ That rules out variable-time branches in the field arithmetic: Montgomery reduct
 
 ## 18. Test vectors and the reference implementation
 
-**The normative vectors** are `vectors/ecvrf-v1.json` (named after the suite version), written by a reference implementation in Python (standard library only) in `tools/reference/`. They replace `vectors/ecvrf.json`, which holds the vectors of the unversioned construction, not this suite's, and which a later change removes.
+**The normative vectors** are `vectors/ecvrf-v1.json` (named after the suite version), written by a reference implementation in Python (standard library only) in `tools/reference/`. They replace `vectors/ecvrf.json`, the vectors of the unversioned construction, which stark-vrf 0.1.0 removes; it remains in this repository's history.
 - **The reference is written from this document alone.**
 - **Its Poseidon derives the round keys by the SHA-256 rule of section 3** and uses the unoptimized round structure.
 - **Every implementation must reproduce every value.**
@@ -620,7 +623,7 @@ That rules out variable-time branches in the field arithmetic: Montgomery reduct
    - a constructed `U = O` and `V = O`.
 
    `s + n` and `c + n` are not among them: a proof's `s` and `c` are almost always at or above `p - n`, where these sums are not felts. Item 5 covers the arithmetic of `c + n`.
-5. **Function-level vectors** for cases `prove` can't reach:
+5. **Function-level vectors** for cases that `prove` produces only with negligible probability (a nonce hash or a challenge at or above `n`, about 2^-125 each, sections 8 and 9) or that a whole proof can't isolate:
    - the nonce range check at `k_int = 0`, `n - 1`, `n` and `p - 1`;
    - `s` computed with `c >= n`;
    - that `s * G - c * Y` equals `s * G - (c + n) * Y`;
@@ -649,7 +652,7 @@ That rules out variable-time branches in the field arithmetic: Montgomery reduct
    - **Not part of the suite:** this hash is a test construct, outside rule 1 of section 4; its inputs don't begin with a DST.
    - **The vectors** give the digest of 64 entries, with the first entries' `x`, `alpha` and `d`, and, as `digest_large`, the digest of 10,000 entries (which `tools/reference/check.py` recomputes only with `--full`).
 
-**Example (informative):** `x = 190`, `alpha = [42]`. These values are the prototype's (see "Sources"); the reference implementation reproduces them.
+**Example:** `x = 190`, `alpha = [42]`: the proof vector named "the specification's example: x = 190, alpha = [42]" in `vectors/ecvrf-v1.json`. The prototype (see "Sources") computed these values first. The reference implementation and the Rust prover reproduce all of them; the Cairo verifier, which has no `x`, reproduces those it computes (`u`, `H` and its branch, `U`, `V` and the challenge) and returns this `beta`.
 
 | Value | Hex |
 | --- | --- |
@@ -675,11 +678,11 @@ That rules out variable-time branches in the field arithmetic: Montgomery reduct
 
 ## 19. Gas
 
-**Informative:** measured on the Cairo verifier of stark-vrf 0.1.0, except the alternatives at the end, which were measured on a prototype verifier.
+**Informative:** measured on the Cairo verifier of stark-vrf 0.1.0, except the alternatives at the end, which were measured on a prototype verifier. The cost of each call, and of each rejection, comes from estimates that `.gas-snapshot` records. The component costs ("Where gas changes", and the two forms of each check) were measured on variants of the verifier, such as `verify` without its `s < n` check, which the repository doesn't keep.
 
 **How it was measured:**
 - **Instrument:** cairo-test's gas estimates, with Scarb 2.22.0.
-- **Method:** each figure is a test's estimate minus the shared setup's (`gas_setup`), in the repository's gas tests (`src/test_suite/test_gas.cairo`, whose estimates `.gas-snapshot` records). Each test makes one call, on a new `ECVRFImpl::new(pk)` for `verify`, and checks its result.
+- **Method:** each figure of this suite's verifier is a test's estimate minus the shared setup's (`gas_setup`), in the repository's gas tests (`src/test_suite/test_gas.cairo`, whose estimates `.gas-snapshot` records). The "Before" column was measured the same way, with a copy of the unversioned construction's verifier (below), and the component costs on variants of the verifier (above): neither is in the snapshot. Each test makes one call, on a new `ECVRFImpl::new(pk)` for `verify`, and checks its result.
 - **The "Before" column:** the unversioned construction's verifier as this repository optimized it (not upstream's), compiled into the same tests, on three of its own vectors with the same `alpha` lengths and the same branches of the map (`gx1_square` true, false, false). This suite's verifier measured the same on every vector tried of a given `alpha` length, in either branch and with either `sgn0(u)`. (Its own snapshot reads 800 less for `verify` and 600 less for `hash_to_curve`: its tests built their inputs differently, so only figures from the same tests are compared here.)
   To redo it: copy `src/ecvrf.cairo` as it was before this suite into a module of the crate, with its own `Error`; add proof vectors 1, 3 and 4 of `vectors/ecvrf.json` from the same state to `inputs()` in `src/test_suite/test_gas.cairo`; add tests shaped like `gas_verify_alpha_*` and `gas_hash_to_curve_alpha_3` that call the copy; and subtract `gas_setup`'s estimate from theirs. The copy is not kept in the repository.
 - **What these are not:** L2 gas through a contract call, which wasn't measured. Earlier measurements found the two move together, the L2 figure adding the call's fixed cost.

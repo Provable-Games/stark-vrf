@@ -11,6 +11,10 @@ homepage = "https://github.com/Provable-Games/stark-vrf"
 repository = "https://github.com/Provable-Games/stark-vrf"
 documentation = "https://github.com/Provable-Games/stark-vrf"
 readme = "README.md"
+# NOTICE (provenance and third-party attributions) and the release notes, in the package even
+# where the file walk leaves a root file out, as one environment's did. .scarbignore keeps them
+# out of the walk, since Scarb 2.12.2 refuses a file that is both walked and included.
+include = ["NOTICE", "CHANGELOG.md"]
 keywords = ["starknet", "vrf", "stark-vrf"]
 
 [dependencies]

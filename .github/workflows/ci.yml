@@ -200,7 +200,8 @@ jobs:
     # The Python reference implementation (tools/reference/), written from docs/SPEC.md alone:
     # the spec's stated values, every value of vectors/ecvrf-v1.json recomputed from its inputs
     # (but `digest_large`, below), and the file exactly as make_vectors.py writes it; then the
-    # Cairo rendering of that file; and the differential corpus.
+    # Cairo rendering of that file; the Rust Poseidon's round constants, derived from the
+    # reference's round keys; and the differential corpus.
     # About a minute and a half on the hosted runner, on its own Python 3 (standard library
     # only).
     runs-on: ubuntu-slim
@@ -214,6 +215,9 @@ jobs:
       - run: python3 -I tools/reference/make_vectors.py --check
       # The Cairo tests' rendering of the vectors is current.
       - run: python3 -I tools/render_cairo_vectors.py --check
+      # The 107 round constants of the Rust Poseidon (rust/src/ct/poseidon.rs) are exactly those
+      # that tools/poseidon_constants.py derives from the round keys of docs/SPEC.md, section 3.1.
+      - run: python3 -I tools/poseidon_constants.py --check
       # The Cairo mutation runner's own tests, with a stub in place of scarb (seconds).
       - run: python3 -I tools/cairo-mutations/test_run.py
       # The reference gives every variant of the differential corpus the Rust verifier's result:
