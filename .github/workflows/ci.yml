@@ -3,16 +3,17 @@ name: CI
 # Every check runs on every PR, without path filters, and `ci-ok` passes only when all of them
 # passed: it is the one check to require on main, and it can't wait on a job a filter skipped.
 #
-# The cross-implementation check (vectors/ecvrf.json) runs on both sides:
-# - `rust`: the Rust prover reproduces every vector, and src/test_suite/vectors.cairo is the
-#   rendering of its live outputs (rust/tests/vectors.rs);
-# - `cairo`: the Cairo verifier accepts each of them, with either square root as the hint
-#   (src/test_suite/test_vectors.cairo).
-# So a prover change that Cairo would reject fails here, whichever side changed.
-#
-# `reference` checks vectors/ecvrf-v1.json, the vectors of the suite ECVRF-STARK-POSEIDON-SSWU-V1,
-# against the Python reference implementation (tools/reference/), and recomputes
-# vectors/ecvrf.json from the spec's section 20.
+# The suite's vectors (vectors/ecvrf-v1.json, the vectors of ECVRF-STARK-POSEIDON-SSWU-V1) are
+# checked on two sides:
+# - `reference`: the Python reference implementation (tools/reference/) recomputes every value
+#   but the 10,000-proof digest (`digest_large`, on the weekly and manual runs only), and
+#   src/test_suite/vectors_v1.cairo is the JSON's rendering (tools/render_cairo_vectors.py
+#   --check);
+# - `cairo`: the Cairo verifier reproduces every value it computes, and rejects each rejection
+#   vector with its exact error (src/test_suite/test_vectors_v1.cairo).
+# The Rust prover still reproduces the unversioned construction's vectors (vectors/ecvrf.json,
+# rust/tests/vectors.rs) until it moves to the suite; `reference` also recomputes that file
+# from the spec's section 20.
 on:
   # `edited` fires on a change to the PR's title, body or base. No job has a condition on the
   # event's action, so every run runs every job.
@@ -164,9 +165,10 @@ jobs:
 
   reference:
     # The Python reference implementation (tools/reference/), written from docs/SPEC.md alone:
-    # the spec's stated values, every value of vectors/ecvrf-v1.json recomputed from its inputs,
-    # and the file exactly as make_vectors.py writes it. Seconds, on the runner's own Python 3
-    # (standard library only).
+    # the spec's stated values, every value of vectors/ecvrf-v1.json recomputed from its inputs
+    # (but `digest_large`, below), and the file exactly as make_vectors.py writes it; then the
+    # Cairo rendering of that file.
+    # Seconds, on the runner's own Python 3 (standard library only).
     runs-on: ubuntu-slim
     timeout-minutes: 20
     steps:
@@ -176,6 +178,10 @@ jobs:
       - run: python3 --version
       - run: python3 -I tools/reference/check.py
       - run: python3 -I tools/reference/make_vectors.py --check
+      # The Cairo tests' rendering of the vectors is current.
+      - run: python3 -I tools/render_cairo_vectors.py --check
+      # The Cairo mutation runner's own tests, with a stub in place of scarb (seconds).
+      - run: python3 -I tools/cairo-mutations/test_run.py
       # the unversioned vectors (vectors/ecvrf.json) from the spec's section 20: this step
       # goes with that file.
       - run: python3 -I tools/reference/check_unversioned.py

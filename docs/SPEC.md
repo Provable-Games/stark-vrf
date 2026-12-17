@@ -11,7 +11,7 @@
   - **RFC 9380:** derived from the heading order of the unnumbered working copy of `draft-irtf-cfrg-hash-to-curve`. They may differ from the RFC's.
 - The values in this document were computed with a prototype, which is not part of this repository. It reproduces every value of the unversioned construction's test vectors (`vectors/ecvrf.json`, in this repository before the suite), so its Poseidon, curve and map are right.
   - **Normative:** the parameters of section 2, the check values of section 3 and the DSTs of section 4.
-  - **Informative:** the values new to this suite, which are the examples of sections 6.3 and 18 and this suite's figures in section 19. The reference implementation (section 18) and the Cairo verifier regenerate and remeasure them; until then, they are the prototype's.
+  - **Informative:** the values new to this suite, which are the examples of sections 6.3 and 18 and this suite's figures in section 19. The reference implementation (section 18) regenerates the examples, and section 19's figures are measured on the Cairo verifier of stark-vrf 0.1.0, except those it marks as the prototype's.
 
 **Contents:**
 
@@ -453,7 +453,7 @@ hash_to_curve(pk: Point, alpha: Span<felt252>, sqrt_ratio_hint: felt252) -> Resu
 - **`proof_to_hash` is no longer public.**
 - **`verify` returns `Err(InvalidHint)`** where it used to panic.
 - **`try_verify` is removed:** with `verify` no longer panicking, it would be redundant.
-- **`hash_to_curve` returns `Err(InvalidHint)`** instead of panicking.
+- **`hash_to_curve` returns `Err(InvalidHint)`** instead of panicking. It runs verify's steps 1 and 4, in that order, so a key that is not a valid point gives `Err(InvalidPublicKey)` first.
 - **`math::sqrt_ratio` and the re-export of `felt252_div` (in `ecvrf`) are removed** from the public API.
 
 ### 15.2 Rust crate `stark-vrf`
@@ -675,38 +675,59 @@ That rules out variable-time branches in the field arithmetic: Montgomery reduct
 
 ## 19. Gas
 
-**Informative:** this suite's figures were measured on a prototype verifier, and the Cairo verifier of stark-vrf 0.1.0 remeasures them. The "Before" column, the unversioned construction's verifier as this repository optimized it (not upstream's), comes from the repository's gas snapshot before the suite.
+**Informative:** measured on the Cairo verifier of stark-vrf 0.1.0, except the alternatives at the end, which were measured on a prototype verifier.
 
 **How it was measured:**
 - **Instrument:** cairo-test's gas estimates, with Scarb 2.22.0.
-- **Method:** each figure is a single call minus the shared setup, the method of the repository's gas snapshot (`.gas-snapshot`, written by `.github/scripts/gas-snapshot.sh`). The prototype verifier was compiled from this document; its vectors came from the prototype prover, and the call shapes are those of the earlier snapshot.
+- **Method:** each figure is a test's estimate minus the shared setup's (`gas_setup`), in the repository's gas tests (`src/test_suite/test_gas.cairo`, whose estimates `.gas-snapshot` records). Each test makes one call, on a new `ECVRFImpl::new(pk)` for `verify`, and checks its result.
+- **The "Before" column:** the unversioned construction's verifier as this repository optimized it (not upstream's), compiled into the same tests, on three of its own vectors with the same `alpha` lengths and the same branches of the map (`gx1_square` true, false, false). This suite's verifier measured the same on every vector tried of a given `alpha` length, in either branch and with either `sgn0(u)`. (Its own snapshot reads 800 less for `verify` and 600 less for `hash_to_curve`: its tests built their inputs differently, so only figures from the same tests are compared here.)
+  To redo it: copy `src/ecvrf.cairo` as it was before this suite into a module of the crate, with its own `Error`; add proof vectors 1, 3 and 4 of `vectors/ecvrf.json` from the same state to `inputs()` in `src/test_suite/test_gas.cairo`; add tests shaped like `gas_verify_alpha_*` and `gas_hash_to_curve_alpha_3` that call the copy; and subtract `gas_setup`'s estimate from theirs. The copy is not kept in the repository.
 - **What these are not:** L2 gas through a contract call, which wasn't measured. Earlier measurements found the two move together, the L2 figure adding the call's fixed cost.
 
 | Call | Before | This suite | Change |
 | --- | ---: | ---: | ---: |
-| `verify`, `alpha` of 1 felt | 62,943 | 62,371 | −572 (−0.9%) |
-| `verify`, `alpha` of 3 felts | 70,824 | 70,252 | −572 (−0.8%) |
-| `verify`, `alpha` of 6 felts | 82,375 | 81,803 | −572 (−0.7%) |
-| `hash_to_curve`, `alpha` of 3 felts | 30,774 | 30,774 | 0 |
+| `verify`, `alpha` of 1 felt | 63,743 | 60,301 | −3,442 (−5.4%) |
+| `verify`, `alpha` of 3 felts | 71,624 | 64,762 | −6,862 (−9.6%) |
+| `verify`, `alpha` of 6 felts | 83,175 | 72,593 | −10,582 (−12.7%) |
+| `hash_to_curve`, `alpha` of 3 felts | 31,374 | 26,084 | −5,290 (−16.9%) |
 
-**Where gas changes inside `verify`:**
+**Where gas changes:**
 
 | Change | Gas |
 | --- | ---: |
-| Together, measured as one change: the challenge (11 felts instead of 12, so 6 permutations instead of 7); the output (3 felts instead of 4, so 2 permutations instead of 3); the hint's sign rule (a check in place of the conditional negation); the new error type and check order | −2,182 |
+| In `verify`, together: the challenge (11 felts instead of 12, so 6 permutations instead of 7); the output (3 felts instead of 4, so 2 permutations instead of 3); the hint's sign rule (a check in place of the conditional negation); the new error type and check order; the generator held as a `NonZeroEcPoint`, so it is no longer converted on every call | −2,482 |
+| In `verify`, the new `s < n` check (step 3), measured as `verify` without it | +1,610 |
 | Encode to curve: `3 + L` felts as before (one DST in place of the tag `1`), so the same permutation count | 0 |
-| The new `s < n` check (step 3) | +1,610 |
+| Encode to curve, in `verify` and `hash_to_curve`: the felts absorbed two per permutation (`hades_permutation`, with `poseidon_hash_span`'s framing), in place of one `HashState::update` per felt, which branches on the state's parity; measured as each call before and after | −2,570 (`alpha` of 1 felt), −5,990 (3), −9,710 (6) |
+| In `hash_to_curve`, the key check (step 1), as `y^2 = x^3 + x + B` in felt arithmetic | +700 |
 
 **Two forms of the `s < n` check:**
 - **As a `u256` comparison,** it costs 2,580.
 - **The 1,610 form** uses that `s >= n` exactly when `(s - n) mod p` fits in a `u128` and is below `p - n`, since `p - n < 2^127`.
 
-**Alternatives measured:**
+**Two forms of `hash_to_curve`'s key check:** the curve equation in felt arithmetic costs 700; the builtin's point check (`EcPointImpl::new_nz`) would cost 2,700. `verify` uses the builtin's check, since it needs the point anyway.
+
+**Each rejection's cost** (`alpha` of 3 felts; a test's estimate minus the setup's, as above, where each test matches the exact error), in the order of section 12:
+
+| `verify` returns | Gas |
+| --- | ---: |
+| `InvalidPublicKey` (step 1) | 6,040 |
+| `InvalidPoint` (step 2) | 7,120 |
+| `InvalidScalar` (step 3) | 8,340 |
+| `InvalidHint` (step 4, the negated hint) | 32,494 |
+| `ProofVerificationError`, `U = O` (step 5) | 44,544 |
+| `ProofVerificationError`, `V = O` (step 6) | 55,804 |
+| `ProofVerificationError`, `c != c'` (step 7) | 63,680 |
+| `Ok(beta)`, for comparison (two more permutations, for beta) | 64,762 |
+
+The map alone (`map_to_curve_checked`), at its exceptional input `u = 0`, costs 13,680.
+
+**Alternatives measured on the prototype** (not remeasured):
 
 | Alternative | Cost against this suite |
 | --- | --- |
 | Even-hint rule instead of the sign rule | +3,190: a third felt-to-`u256` conversion |
-| `(SUITE, tag)` as two leading felts, with the sponge state after them precomputed as constants | −991 for odd `alpha` lengths, −450 for even ones; but 9 precomputed constants to check |
+| `(SUITE, tag)` as two leading felts, with the sponge state after them precomputed as constants | −991 for odd `alpha` lengths, −450 for even ones, against the one-felt-at-a-time absorption; but 9 precomputed constants to check |
 
 **Not affected:** the number of `ec_op` builtins (4 per `verify`) is unchanged, and the Poseidon builtin count falls by 2 per `verify`.
 

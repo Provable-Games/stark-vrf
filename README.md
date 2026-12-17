@@ -13,8 +13,10 @@ It contains two parts:
 * A Cairo package, `stark_vrf`, that verifies proofs on Starknet.
 
 The first release, 0.1.0, will implement the versioned suite `ECVRF-STARK-POSEIDON-SSWU-V1`,
-specified in [docs/SPEC.md](docs/SPEC.md), which changes every proof and output. The
-unversioned construction, which the rest of this README describes, does not implement it.
+specified in [docs/SPEC.md](docs/SPEC.md), which changes every proof and output. In this
+repository, the Cairo verifier already implements the suite (see
+[Verification in Cairo](#verification-in-cairo)), and the Rust crate still implements the
+unversioned construction, which the rest of this README describes.
 
 ## Changes from upstream
 
@@ -47,7 +49,9 @@ unversioned construction, which the rest of this README describes, does not impl
 
 * **Upstream's Rust proofs:** proofs made by upstream's Rust crate from `fe2ff71` to
   `f0a6d10` used the broken encoding, so the Cairo verifier rejected them. Before `fe2ff71`, the
-  same crate version used a correct encoding: the README vector from then is the one below.
+  same crate version used a correct encoding: the README vector from then is the unversioned construction's example
+  (`sk = 190`, `seed = [42]`), which `tools/reference/check_unversioned.py` still reproduces. The
+  Cairo example below is the suite's, for the same key and alpha, and differs from it.
 
 ## Usage
 
@@ -78,7 +82,11 @@ supplies it instead, as the `sqrt_ratio_hint`, and Cairo only checks it by squar
 let sqrt_ratio_hint = ecvrf.hash_to_sqrt_ratio_hint(seed);
 ```
 
-Either square root works: Cairo normalizes the sign.
+For proofs of the unversioned construction, either square root worked: its Cairo verifier
+normalized the sign. The
+Cairo verifier in this repository implements `ECVRF-STARK-POSEIDON-SSWU-V1`, which accepts only
+the canonical hint, the root with `sgn0(y) == sgn0(u)` (`docs/SPEC.md`, section 6.3), and
+returns `Err(Error::InvalidHint)` for the other.
 
 ### Verification and the output (Rust)
 
@@ -98,19 +106,23 @@ above the curve order n; and `ProofVerificationError` if it doesn't equal c.
 
 ### Verification in Cairo
 
+The Cairo verifier implements the suite `ECVRF-STARK-POSEIDON-SSWU-V1` (`docs/SPEC.md`). The
+Rust prover in this repository still makes proofs of the unversioned construction, which it
+rejects, until it moves to the suite.
+
 ```cairo
 use stark_vrf::ecvrf::{ECVRFImpl, Point, Proof};
 
-// sample output obtained from Rust code (README vector: sk = 190, seed = [42])
+// the specification's example (docs/SPEC.md, section 18: x = 190, alpha = [42])
 fn proof_from_oracle() -> Proof {
     Proof {
         gamma: Point {
-            x: 1506339363762384048749124975867331702319430609263271304275332020910807468800,
-            y: 36259598506905210600179635686591002688831785399437338349196739602416217657,
+            x: 0x3b811fc848e66e3161e0e845c7d88f7c8d86d6440d08c31d90c799221458dfa,
+            y: 0x328cf878dd06adad55f0fe2e4e7affe8942206b49d474e3ebf4173dc5929ed4,
         },
-        c: 2613903846701008054856365693011070443633034612733309583190565217827378733393,
-        s: 1867682679224997956048283066055885717352683300581532690215097247223135564277,
-        sqrt_ratio_hint: 2921944847064913001096235045564630676660517332237551444115611698074403533689,
+        c: 0x480e9b7a7a56de1d6281d5f1cbfa52c85ad69a8a561be9af200b2fe612225f0,
+        s: 0x77f5f38f0d79888a438e4a5bc066951db13b80474d5d5c3be126d606792f0d1,
+        sqrt_ratio_hint: 0x588c8a5780970dc18076002669372cbfbe882d07c87cba4e9ec493cdb3e755d,
     }
 }
 
@@ -118,40 +130,43 @@ fn proof_from_oracle() -> Proof {
 fn ecvrf_verify() {
     // verifiers must ensure the public key hasn't changed
     let pk = Point {
-        x: 2465182048640915825114623967805639036884813714770257338089158027381626459289,
-        y: 3038635738014387716559859267483610492356329532552881764846792983975787300333,
+        x: 0x5733e5c2c8030bc06888747525b1a1f0242ca770c9387b58a4529df0ca55499,
+        y: 0x6b7ce8fb100a0098b060cd12d79449da00f1540e9176034ecb362f3605905ed,
     };
     let ecvrf = ECVRFImpl::new(pk);
 
     // 👇 proof verification
     let actual_beta = ecvrf.verify(proof_from_oracle(), [42].span()).unwrap();
 
-    let expected_beta = 1749760720107131022781690892024891617311129198096286233628341005792224087740;
+    let expected_beta = 0x42ee9d8816dea04135cf504ea15e91c4112729171b62278c185a63d3d861f64;
     assert_eq!(expected_beta, actual_beta);
 }
 ```
 
-`verify` and `try_verify` run the same checks, in this order, and the first that fails
-decides the result:
+`verify` never panics. It runs the checks of `docs/SPEC.md`, section 12, in this order, and
+the first that fails decides the error:
 
-| Step | Check | `verify` | `try_verify` |
-| --- | --- | --- | --- |
-| 1 | The public key is on the curve | `Err(Error::PointAtInfinity)` | `Err(Error::PointAtInfinity)` |
-| 2 | The `sqrt_ratio_hint` fits the key and seed (this computes H) | **panics** with `Option::unwrap failed.` | `Err(Error::ProofVerificationError)` |
-| 3 | U = s * G - c * pk is not the identity | `Err(Error::PointAtInfinity)` | `Err(Error::PointAtInfinity)` |
-| 4 | Gamma is on the curve | `Err(Error::PointAtInfinity)` | `Err(Error::PointAtInfinity)` |
-| 5 | V = s * H - c * gamma is not the identity | `Err(Error::PointAtInfinity)` | `Err(Error::PointAtInfinity)` |
-| 6 | The challenge c equals the hash of pk, H, gamma, U and V, as felts | `Err(Error::ProofVerificationError)` | `Err(Error::ProofVerificationError)` |
+| Step | Check | Error |
+| --- | --- | --- |
+| 1 | The public key is a point of the curve | `Error::InvalidPublicKey` |
+| 2 | Gamma is a point of the curve | `Error::InvalidPoint` |
+| 3 | s is below the group order n | `Error::InvalidScalar` |
+| 4 | The `sqrt_ratio_hint` is the canonical hint for the key and alpha (this computes H) | `Error::InvalidHint` |
+| 5 | U = s * G - c * pk is not the identity | `Error::ProofVerificationError` |
+| 6 | V = s * H - c * gamma is not the identity | `Error::ProofVerificationError` |
+| 7 | The challenge c equals the hash of `DST_CHALLENGE`, pk, H, gamma, U and V, as felts | `Error::ProofVerificationError` |
 
-If every check passes, both return `Ok(beta)`. So, for a valid public key, an invalid gamma
-gives `PointAtInfinity` only when the hint fits: with a hint that doesn't, `verify` panics and
-`try_verify` returns `ProofVerificationError`. A proof for another seed almost always fails at
-step 2.
-
-`verify` keeps upstream's panic because existing callers rely on it. Use `try_verify` when one
-bad proof must not revert the whole transaction, for example when checking several proofs.
+If every check passes, it returns `Ok(beta)`. A proof for another alpha almost always fails at
+step 4.
 
 ## Security notes
+
+These notes describe the unversioned construction, which the Rust crate in this repository still
+implements. The Cairo verifier implements `ECVRF-STARK-POSEIDON-SSWU-V1`: for it, see
+`docs/SPEC.md`, sections 13 (canonical proofs: the hint is unique and `s` must be below n, so a
+third party can't turn a valid proof into another; the key holder can still make many, one
+per nonce, all with the same beta, so key on alpha or beta, never on proof bytes) and 16
+(security notes), and the check order above.
 
 * **Proofs are malleable, outputs are not.** Several encodings of a proof verify to the same
   beta: the key holder can make any number of `(c, s)` pairs for the same gamma; and in Cairo,
@@ -247,7 +262,13 @@ crypto-bigint only in its RFC 6979 nonce generator, which this crate never calls
 
 `vectors/ecvrf-v1.json` holds the test vectors of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`
 (`docs/SPEC.md`, section 18), written and checked by the reference implementation in
-`tools/reference/`; the rest of this section is about `vectors/ecvrf.json`, the unversioned construction's vectors.
+`tools/reference/`. The Cairo verifier is checked against them:
+`tools/render_cairo_vectors.py` renders them as `src/test_suite/vectors_v1.cairo` (CI checks
+that the rendering is current), and `src/test_suite/test_vectors_v1.cairo` checks every value
+the verifier computes, and every rejection's exact error. After a change to the JSON, run
+`python3 -I tools/render_cairo_vectors.py`. The rest of this section is about
+`vectors/ecvrf.json`, the unversioned construction's vectors, which the Rust prover and
+`tools/reference/check_unversioned.py` still check.
 
 `vectors/ecvrf.json` has 16 proof vectors (both SSWU branches, alphas of 0 to 31 felts), each
 with its secret key, so other implementations can check their prover too, and three
@@ -255,35 +276,31 @@ with its secret key, so other implementations can check their prover too, and th
 u = 0.
 
 * `rust/tests/vectors.rs` checks that the prover reproduces every value of the proof vectors,
-  that arkworks' map gives the `map_to_curve` vectors' points (and that each of their hints
-  squares to the right value), and that `src/test_suite/vectors.cairo` is the rendering of the
-  prover's live outputs and of the JSON's `map_to_curve` vectors.
+  and that arkworks' map gives the `map_to_curve` vectors' points (and that each of their
+  hints squares to the right value).
 * A unit test in `rust/src/ecvrf.rs` checks that the prover's hint function gives exactly the
   `map_to_curve` vectors' hints, from a copy of them (`MAP_TO_CURVE`): the crate's package
   can't read the JSON.
-* `src/test_suite/test_vectors.cairo` checks that the Cairo verifier accepts each proof vector
-  with either square root as the hint, and that its map gives the `map_to_curve` vectors.
-* CI runs all of them, in its `rust` and `cairo` jobs, so a change on either side that breaks
-  agreement fails.
+* `tools/reference/check_unversioned.py` recomputes the proof and map vectors, and the unversioned
+  construction's README example, from `docs/SPEC.md`, section 20.
+* CI runs the first two in its `rust` job and the third in its `reference` job.
 
-After an intended change to the prover's outputs:
-
-1. Update the expected values in `vectors/ecvrf.json`, and review each change. For the proof
-   vectors, `cargo test --locked --test vectors` (in `rust/`) fails on the first value that
-   differs, and prints the prover's new one. A changed `map_to_curve` hint shows only in
-   `cargo test --locked --lib` (the unit test above): update it in the JSON and in
-   `MAP_TO_CURVE` both.
-2. Regenerate the Cairo rendering: `UPDATE_VECTORS=1 cargo test --locked --test vectors` in
-   `rust/`, then `scarb fmt` at the repository root.
-3. Run `cargo test --locked` and `scarb test` again, without `UPDATE_VECTORS`.
+After an intended change to the prover's outputs, update the expected values in
+`vectors/ecvrf.json`, and review each change. For the proof vectors,
+`cargo test --locked --test vectors` (in `rust/`) fails on the first value that differs, and
+prints the prover's new one. A changed `map_to_curve` hint shows only in
+`cargo test --locked --lib` (the unit test above): update it in the JSON and in
+`MAP_TO_CURVE` both. Then run `python3 -I tools/reference/check_unversioned.py`.
 
 ## Gas
 
 L2 gas per call of the Cairo verifier, measured with an snforge benchmark that isn't part of
 this repository: snforge 0.65.0 and Scarb 2.22.0, release profile, one call through a contract
 dispatcher (so each figure includes the contract call itself). It was measured during this copy's
-development; since then the verifier has changed only by an inlined helper, which left every
-cairo-test estimate unchanged.
+development, and holds for the unversioned verifier as it stood before the suite, which changed
+only by an inlined helper (every cairo-test estimate unchanged). For this suite's verifier, see `docs/SPEC.md`, section 19
+(cairo-test estimates; `verify` costs 3,442 to 10,582 less than the unversioned verifier's for alpha of 1
+to 6 felts, and `hash_to_curve` 5,290 less for 3 felts).
 
 | Call | Upstream `f0a6d10` | This copy | Change |
 | --- | ---: | ---: | ---: |
@@ -293,8 +310,7 @@ cairo-test estimate unchanged.
 | `proof_to_hash` | 17,283 | 9,843 | −43.0% |
 | `hash_to_curve`, alpha of 3 felts | 51,994 | 36,694 | −29.4% |
 
-For a valid proof with an alpha of 3 felts, `try_verify` measured the same as `verify`
-(79,344). The repository's own gas check is the snapshot of cairo-test's estimates (see
+The repository's own gas check is the snapshot of cairo-test's estimates (see
 [Development](#development)), which are not L2 gas.
 
 ## Development
@@ -324,18 +340,20 @@ cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses ba
 # The reference implementation and its vectors, at the repository root (tools/reference/)
 python3 -I tools/reference/check.py
 python3 -I tools/reference/make_vectors.py --check
+python3 -I tools/render_cairo_vectors.py --check   # the Cairo tests' rendering of them
 python3 -I tools/reference/check_unversioned.py
 ```
 
-The Cairo tests are in `src/test_suite/`: the vectors, `try_verify`, a differential test of the
-verifier against a test-only copy of the upstream `f0a6d10` verifier (`reference.cairo`), and
-the gas tests. The Rust tests are in `rust/src/` and `rust/tests/`.
+The Cairo tests are in `src/test_suite/`: the suite's vectors (`vectors/ecvrf-v1.json`,
+rendered as `vectors_v1.cairo` by `tools/render_cairo_vectors.py`), the verifier's own checks
+and a no-panic sweep of `verify`, and the gas tests. The Rust tests are in `rust/src/` and
+`rust/tests/`.
 
 **Gas snapshot.** `.gas-snapshot` holds cairo-test's gas estimates for the `gas_*` tests
-(`src/test_suite/test_gas.cairo`) and for the README vector's test (`tests::ecvrf_verify`).
-Each `gas_*` test but `gas_setup` makes one call (`verify`, `try_verify`, `proof_to_hash` or
-`hash_to_curve`; the first three on a new `ECVRFImpl::new(pk)`) and checks its result.
-`gas_setup` only builds the inputs: it is the baseline, so a test's estimate minus
+(`src/test_suite/test_gas.cairo`) and for the specification's example (`tests::ecvrf_verify`).
+Each `gas_*` test but `gas_setup` makes one call (`verify` on a new `ECVRFImpl::new(pk)`, for
+a valid proof or for each of its rejections; `hash_to_curve`; or the map at u = 0) and checks
+its result. `gas_setup` only builds the inputs: it is the baseline, so a test's estimate minus
 `gas_setup`'s is the cost of its call and check, with `ECVRFImpl::new` where the test uses
 it. CI compares them at the Scarb version in `.tool-versions` only, since estimates differ
 between compilers. After an intended change, update the snapshot with

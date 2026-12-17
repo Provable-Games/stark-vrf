@@ -113,7 +113,8 @@ SPEC_EXAMPLE = {
     "beta": 0x42EE9D8816DEA04135CF504EA15E91C4112729171B62278C185A63D3D861F64,
 }
 
-HEX = re.compile(r"^0x(0|[1-9a-f][0-9a-f]*)$")
+# \Z, not $: $ also matches before a final newline, which int() then ignores.
+HEX = re.compile(r"\A0x(0|[1-9a-f][0-9a-f]*)\Z")
 
 PROOF_FIELDS = ("Y", "u", "H", "gx1_square", "hint", "Gamma", "k", "U", "V", "c", "s", "beta")
 
@@ -205,11 +206,12 @@ def check_self_check(ck: Checker) -> None:
 
 
 def check_high_challenges(ck: Checker) -> None:
-    """Section 9: a challenge at or above n is valid. With the challenge hash replaced by one
-    that returns n, n + 1 or p - 1 (for one call each), prove must keep that c, and verify must
-    accept the proof and return its beta. The hash is restored afterwards."""
+    """Section 9: any felt is a valid challenge, 0 and those at or above n included. With the
+    challenge hash replaced by one that returns 0, n, n + 1 or p - 1 (for one call each), prove
+    must keep that c, and verify must accept the proof and return its beta. The hash is
+    restored afterwards."""
     real_challenge = ref.challenge
-    for c_value in (N, N + 1, P - 1):
+    for c_value in (0, N, N + 1, P - 1):
         ref.challenge = lambda *points, c_value=c_value: c_value
         try:
             proof, beta = ref.prove(190, [42])
@@ -296,6 +298,9 @@ def check_prove_errors(ck: Checker) -> None:
 
 
 def check_self(ck: Checker) -> None:
+    # A felt's hex is canonical only as a whole string: no trailing newline.
+    for s, ok in (("0x1", True), ("0x1\n", False), ("0x01", False), ("0X1", False)):
+        ck.eq(f"self-check: {s!r} is canonical hex", bool(HEX.match(s)), ok)
     # Step 7 compares whole felts: pairs that differ only in the low 128 bits are unequal.
     for c, c_prime in ((0, 1), (2**128, 2**128 + 1)):
         ck.eq(f"self-check: challenge_matches({hex(c)}, {hex(c_prime)})", ref.challenge_matches(c, c_prime), False)

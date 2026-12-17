@@ -8,32 +8,28 @@ pub use ecvrf::{ECVRF, ECVRFImpl, Point, Proof};
 mod tests {
     use super::ecvrf::{ECVRFImpl, Point, Proof};
 
-    fn proof_from_oracle() -> Proof {
-        Proof {
-            gamma: Point {
-                x: 1506339363762384048749124975867331702319430609263271304275332020910807468800,
-                y: 36259598506905210600179635686591002688831785399437338349196739602416217657,
-            },
-            c: 2613903846701008054856365693011070443633034612733309583190565217827378733393,
-            s: 1867682679224997956048283066055885717352683300581532690215097247223135564277,
-            sqrt_ratio_hint: 2921944847064913001096235045564630676660517332237551444115611698074403533689,
-        }
-    }
-
+    /// The example of docs/SPEC.md, section 18: x = 190, alpha = [42].
     #[test]
     fn ecvrf_verify() {
         let pk = Point {
-            x: 2465182048640915825114623967805639036884813714770257338089158027381626459289,
-            y: 3038635738014387716559859267483610492356329532552881764846792983975787300333,
+            x: 0x5733e5c2c8030bc06888747525b1a1f0242ca770c9387b58a4529df0ca55499,
+            y: 0x6b7ce8fb100a0098b060cd12d79449da00f1540e9176034ecb362f3605905ed,
         };
-        let proof = proof_from_oracle();
+        let proof = Proof {
+            gamma: Point {
+                x: 0x3b811fc848e66e3161e0e845c7d88f7c8d86d6440d08c31d90c799221458dfa,
+                y: 0x328cf878dd06adad55f0fe2e4e7affe8942206b49d474e3ebf4173dc5929ed4,
+            },
+            c: 0x480e9b7a7a56de1d6281d5f1cbfa52c85ad69a8a561be9af200b2fe612225f0,
+            s: 0x77f5f38f0d79888a438e4a5bc066951db13b80474d5d5c3be126d606792f0d1,
+            sqrt_ratio_hint: 0x588c8a5780970dc18076002669372cbfbe882d07c87cba4e9ec493cdb3e755d,
+        };
         let ecvrf = ECVRFImpl::new(pk);
-        let mut seed = ArrayTrait::new();
-        seed.append(42);
+        let mut alpha = ArrayTrait::new();
+        alpha.append(42);
 
-        let expected_beta =
-            1749760720107131022781690892024891617311129198096286233628341005792224087740;
-        let actual_beta = ecvrf.verify(proof, seed.span()).unwrap();
+        let expected_beta = 0x42ee9d8816dea04135cf504ea15e91c4112729171b62278c185a63d3d861f64;
+        let actual_beta = ecvrf.verify(proof, alpha.span()).unwrap();
         assert_eq!(expected_beta, actual_beta);
     }
 }

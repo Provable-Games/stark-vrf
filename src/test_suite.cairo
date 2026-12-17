@@ -1,10 +1,7 @@
-// Tests beyond upstream's README vector (src/lib.cairo): the cross-implementation vectors
-// shared with the Rust prover (vectors/ecvrf.json), and a differential test of the optimized
-// verifier against the dojoengine/stark-vrf f0a6d10 verifier (`reference`).
-mod common;
-mod reference;
-mod test_differential;
+// Tests beyond the specification's example (src/lib.cairo): the suite's vectors
+// (vectors/ecvrf-v1.json, rendered as vectors_v1.cairo), the verifier's own checks and its
+// no-panic sweep, and the gas tests.
 mod test_gas;
-mod test_try_verify;
-mod test_vectors;
-mod vectors;
+mod test_vectors_v1;
+mod test_verify;
+mod vectors_v1;
