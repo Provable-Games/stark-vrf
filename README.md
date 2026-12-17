@@ -47,8 +47,8 @@ output changes (see [Compatibility](#compatibility)).
   and the map), with blinded scalar multiplications, masks instead of branches and wiping
   (section 16.6), and, beyond what the specification requires, Arm's data-independent timing
   (see [Side channels](#side-channels-rust-prover)). It replaces arkworks and starknet-crypto,
-  which are now only the tests' oracles: the published crate depends on `rand_core` and
-  `zeroize` alone.
+  which are now only the tests' oracles: by default, the published crate depends on
+  `rand_core` and `zeroize` alone.
 * **The cached public key:** `SecretKey` computes `Y = x G` once, when it is made. `prove`
   takes no public key, so a mismatched one can't be passed.
 * **A new Rust API** (section 15.2), for the Stark curve only: `SecretKey`, `verify`, and the
@@ -171,8 +171,9 @@ fn main() -> Result<(), stark_vrf::Error> {
   error of the first check that fails, in the order of the table below. It never panics.
 * **[`Felt`](rust/src/felt.rs)** holds a field element as its canonical 32 big-endian bytes,
   below the Stark prime: `from_bytes_be` (`None` at or above it), `to_bytes_be`, `from_hex`,
-  `Display`, `From<u64>` and `From<u128>`. It converts to other felt types (for example
-  `starknet-types-core`'s) through its bytes.
+  `Display`, `From<u64>` and `From<u128>`. It converts to other felt types through its bytes,
+  and to and from `starknet-types-core`'s with `From`, with the feature of that name (see
+  [below](#the-starknet-types-core-feature)).
 * **`Point`** (`x`, `y`) and **`Proof`** (`gamma`, `c`, `s`, `sqrt_ratio_hint`) have public
   `Felt` fields, in the layout of the Cairo verifier's `Point` and `Proof`. The hint is the
   square root the Cairo verifier would otherwise compute; only the canonical one verifies.
@@ -183,6 +184,49 @@ fn main() -> Result<(), stark_vrf::Error> {
 
 On an x86_64 VM (Intel Xeon, KVM), one thread: `prove` takes about 1.2 ms, `verify` 0.45 ms
 and a key 0.15 ms (`cargo run --release --bin timing` in `rust/ct-tests`).
+
+#### The `starknet-types-core` feature
+
+An optional feature, off by default, for code that already uses starknet-rs: `Felt` converts
+to and from [starknet-types-core](https://crates.io/crates/starknet-types-core)'s `Felt`, the
+felt type of starknet-rs, with `From`, both ways.
+
+```toml
+[dependencies]
+stark-vrf = { git = "https://github.com/Provable-Games/stark-vrf", tag = "v0.1.0", features = ["starknet-types-core"] }
+# for the example's import (code that uses starknet-rs may already have it)
+starknet-types-core = { version = "0.2", default-features = false }
+```
+
+```rust
+use starknet_types_core::felt::Felt as StarknetFelt;
+
+// `key` and `rng` as above, `calldata: &[StarknetFelt]`: alpha from starknet-rs felts, and
+// beta back to one
+let alpha: Vec<stark_vrf::Felt> = calldata.iter().map(|&f| f.into()).collect();
+let (proof, beta) = key.prove(&alpha, &mut rng)?;
+let beta: StarknetFelt = beta.into();
+```
+
+* **Exact, and infallible:** both types give a field element as its canonical 32 big-endian
+  bytes, below the Stark prime, so the conversions copy those bytes, keep the element, and
+  never fail. `Point` and `Proof` convert field by field. A starknet-types-core felt in reduced
+  form (from its byte, hex or integer constructors) comes back equal after a round trip; one
+  made unreduced with `Felt::from_raw` comes back as the same element, reduced, which its `==`
+  doesn't equate with the original.
+* **starknet-types-core 0.2** (at least 0.2.4), without its default features: the series that
+  starknet-rs uses (starknet-core 0.16, starknet-crypto 0.8). A felt of starknet-types-core 0.3
+  or 1.0 is another type, which converts through its bytes instead.
+* **Why optional:** by default the crate depends on `rand_core` and `zeroize` alone, with no
+  arithmetic library next to the code that handles the secret key. starknet-types-core brings
+  lambdaworks' field arithmetic, which isn't constant time, and its dependencies; the feature
+  adds them only for the code that already has them. The prover and the verifier don't use
+  it either way.
+* **No conversion for `SecretKey`:** starknet-types-core's `Felt` is `Copy`, isn't wiped when
+  dropped, and its arithmetic isn't constant time, so a key held in one would leave copies in
+  memory and could leak through timing. A key comes in only as 32 bytes, through
+  `SecretKey::from_bytes_be`. The conversions are for public values (alpha, beta, public keys,
+  proofs): starknet-types-core doesn't promise that its byte conversions run in constant time.
 
 ### Cairo
 
@@ -390,7 +434,8 @@ What remains:
 Before you expose the prover's timing to an attacker who can time many proofs from one key
 (for example through a public proving service), measure it on your own hardware and build.
 
-The published crate's dependencies are `rand_core` and `zeroize`. `rust/deny.toml` ignores two
+The published crate's dependencies are `rand_core` and `zeroize` (and starknet-types-core
+with the optional feature of that name). `rust/deny.toml` ignores two
 advisories, both against test oracles only (the crate's dev-dependencies, and the dudect
 control of `rust/ct-tests`, which is never published): `RUSTSEC-2026-0387` (crypto-bigint,
 through starknet-crypto, whose code that uses it the tests never call) and `RUSTSEC-2024-0436`
@@ -493,9 +538,16 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 bash ../.github/scripts/cargo-test-ignored.sh differential::differential_corpus   # it is current
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+# the same with the starknet-types-core feature, the library alone first
+cargo clippy --locked --features starknet-types-core -- -D warnings
+cargo clippy --all-targets --locked --features starknet-types-core -- -D warnings
+cargo test --locked --features starknet-types-core
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --features starknet-types-core
 
 # Dependencies, at the repository root (cargo-deny 0.22.3), of the crate and of rust/ct-tests
 cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --locked check advisories bans sources
+cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --exclude-dev --locked check licenses
 cargo deny --config rust/deny.toml --manifest-path rust/ct-tests/Cargo.toml --locked check advisories licenses bans sources
 
 # The reference implementation and its vectors, at the repository root (tools/reference/)
@@ -583,8 +635,10 @@ review. Neither is part of `ci-ok`.
 
 **Dependabot** (`.github/dependabot.yml`) proposes updates weekly, as one grouped pull request
 for the GitHub Actions, one for the crate's Cargo dependencies and one for `rust/ct-tests`'s,
-except semver-major updates of `ark-*`. arkworks is only the tests' oracle, in both crates, so
-such a bump changes the oracle code in both, and is made by hand, in both at once.
+except semver-major updates of `ark-*` and of `starknet-types-core`. arkworks is only the tests'
+oracle, in both crates, so such a bump changes the oracle code in both, and is made by hand, in
+both at once. The `starknet-types-core` feature converts to the felt of starknet-rs, which uses
+0.2: a major version is another type, so that bump follows starknet-rs, by hand.
 
 **Before publishing a package**, check its contents. `rust/LICENSE`, `rust/NOTICE` and
 `rust/vectors/ecvrf-v1.json` are symlinks to the root files, which cargo packages as their full

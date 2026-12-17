@@ -58,11 +58,17 @@ change to the construction after it would be a new suite version, with new outpu
   of branches; a Montgomery ladder of fixed length over a blinded scalar, with complete
   addition formulas and randomized projective coordinates; Fermat inversion; wiping; no heap
   allocation; and PSTATE.DIT on aarch64 CPUs that have FEAT_DIT.
-- arkworks and starknet-crypto are now only the tests' oracles: the published crate depends on
-  `rand_core` and `zeroize` alone.
+- arkworks and starknet-crypto are now only the tests' oracles: by default, the published crate
+  depends on `rand_core` and `zeroize` alone.
 - A CI check of the release assembly (no conditional branch beyond reviewed budgets, on x86_64
   and aarch64) is part of CI's `ci-ok` gate; dudect timing tests run weekly, as advisory
   checks. The remaining risks are listed in the README's "Side channels" section.
+
+### Rust: the `starknet-types-core` feature
+
+- Optional, off by default: `From` conversions both ways between the crate's `Felt` and
+  starknet-types-core 0.2's, the felt of starknet-rs, for public values. There is none for
+  `SecretKey`.
 
 ### Verification
 

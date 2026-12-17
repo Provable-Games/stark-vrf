@@ -7,6 +7,9 @@ examine_globs = ["src/**/*.rs"]
 # The tests are the library's unit tests (src/tests.rs, src/vectors.rs and each module's own):
 # the doctests only add the compile_fail checks, which no mutant of a function body changes.
 additional_cargo_args = ["--lib"]
+# The optional starknet-types-core feature, whose code (src/starknet_types.rs) is compiled
+# only with it: without it, its mutants would build and pass unchanged.
+features = ["starknet-types-core"]
 
 exclude_re = [
     # Arm's data-independent timing: what these functions do is under

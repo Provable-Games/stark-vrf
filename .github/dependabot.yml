@@ -30,6 +30,11 @@ updates:
       # once.
       - dependency-name: "ark-*"
         update-types: ["version-update:semver-major"]
+      # The optional starknet-types-core feature converts to the felt of starknet-rs, which
+      # requires starknet-types-core 0.2: a major bump (0.3, 1.0) would convert to another type.
+      # It follows starknet-rs, by hand.
+      - dependency-name: "starknet-types-core"
+        update-types: ["version-update:semver-major"]
 
   # rust/ct-tests: the constant-time tooling (unpublished), a workspace with its own lockfile.
   # Its dependencies are the crate's own and its arkworks oracle: updated alongside /rust.

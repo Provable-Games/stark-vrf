@@ -9,16 +9,19 @@ use crate::ct::field::Fp;
 /// Held as its canonical value, 32 big-endian bytes of an integer below `p`, so two felts are
 /// equal exactly when their bytes are; every constructor checks the range or can't exceed
 /// it. It is a container for the API's inputs and outputs only, with no arithmetic: convert
-/// to and from other felt types through the bytes, for example with `starknet-types-core`:
+/// to and from other felt types through the bytes. With the `starknet-types-core` feature, it
+/// converts to and from `starknet_types_core::felt::Felt` with `From`, both ways:
 ///
 /// ```ignore
-/// let ours = stark_vrf::Felt::from_bytes_be(&theirs.to_bytes_be()).unwrap();
-/// let theirs = starknet_types_core::felt::Felt::from_bytes_be(&ours.to_bytes_be());
+/// let theirs: starknet_types_core::felt::Felt = ours.into();
+/// let ours: stark_vrf::Felt = theirs.into();
 /// ```
 ///
-/// Parsing and formatting ([`Felt::from_hex`], `Display`) are not constant time. The byte
-/// conversions are constant time in the value of a valid felt; whether 32 bytes are a felt
-/// (below `p`) is public: [`Felt::from_bytes_be`] returns `None` by a branch.
+/// [`Felt::from_bytes_be`] and [`Felt::to_bytes_be`] run in constant time in the value of a
+/// valid felt; whether 32 bytes are a felt (below `p`) is public: `from_bytes_be` returns
+/// `None` by a branch. Parsing and formatting ([`Felt::from_hex`], `Display`) don't run in
+/// constant time. Nor do the conversions to and from `starknet_types_core::felt::Felt`, whose
+/// own byte conversions don't promise it: they are for public values.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Felt([u8; 32]);
 

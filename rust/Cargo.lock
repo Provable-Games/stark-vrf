@@ -750,6 +750,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "starknet-crypto",
+ "starknet-types-core",
  "subtle",
  "zeroize",
 ]

@@ -151,6 +151,15 @@ jobs:
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # The optional starknet-types-core feature: the library alone first, whose build enables
+      # only the features of starknet-types-core that the crate asks for (the tests' oracles
+      # enable more), then the tests, the lints of the tests and the docs with it.
+      - run: cargo clippy --locked --features starknet-types-core -- -D warnings
+      - run: cargo clippy --all-targets --locked --features starknet-types-core -- -D warnings
+      - run: cargo test --locked --features starknet-types-core
+      - run: cargo doc --locked --no-deps --features starknet-types-core
+        env:
+          RUSTDOCFLAGS: -D warnings
       # The digest of 10,000 proofs that vectors/ecvrf-v1.json records (`digest_large`), as the
       # reference's below: a release build and about 16 s, on the weekly and manual runs only.
       - name: The digest of 10,000 proofs
@@ -192,6 +201,13 @@ jobs:
           tool: cargo-deny@0.22.3
 
       - run: cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+      # With the optional starknet-types-core feature: advisories, bans and sources of the whole
+      # graph, then the licenses of the published graph (--exclude-dev). cargo-deny unifies
+      # features across dependency kinds, so with the dev-dependencies it would count those
+      # that starknet-crypto, a test oracle, enables in starknet-types-core (`hash`, and through
+      # it subtle's BSD-3-Clause) as the published crate's.
+      - run: cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --locked check advisories bans sources
+      - run: cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --exclude-dev --locked check licenses
       # rust/ct-tests, the constant-time tooling, has its own lockfile: the same checks under the
       # same policy (rust/deny.toml).
       - run: cargo deny --config rust/deny.toml --manifest-path rust/ct-tests/Cargo.toml --locked check advisories licenses bans sources
@@ -349,10 +365,11 @@ jobs:
           tool: cargo-mutants@27.1.0
 
       # The unmutated test build, in rust/target: rust-cache keeps it (saved from main), and
-      # cargo-mutants copies it (--copy-target) rather than build every dependency again.
+      # cargo-mutants copies it (--copy-target) rather than build every dependency again. With
+      # the features that rust/.cargo/mutants.toml enables.
       - name: The unmutated build
         working-directory: rust
-        run: cargo test --locked --lib --no-run
+        run: cargo test --locked --lib --no-run --features starknet-types-core
       # The change: in a pull_request run, HEAD^1 (the base). A push to main can bring several
       # commits, so there the diff starts at the push's previous head (`before`), which the
       # full checkout of a push has. Without a usable `before` (a new branch, or one that isn't

@@ -1,5 +1,8 @@
 # cargo-deny configuration for rust/Cargo.lock: CI's `deny` job runs
 #   cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+# and, with the optional starknet-types-core feature,
+#   cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --locked check advisories bans sources
+#   cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --exclude-dev --locked check licenses
 # Docs: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
 
 [advisories]

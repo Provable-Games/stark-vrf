@@ -6,7 +6,8 @@
 //! - [`SecretKey`] holds the key, proves, and is wiped when dropped.
 //! - [`verify`] checks a proof against a public key and returns the output, beta.
 //! - [`Felt`], [`Point`] and [`Proof`] are the values at the boundary, laid out as the Cairo
-//!   verifier's.
+//!   verifier's. With the `starknet-types-core` feature, off by default, `Felt` converts to and
+//!   from starknet-types-core's `Felt` (`From`, both ways).
 //!
 //! ```
 //! use stark_vrf::{verify, Felt, SecretKey};
@@ -43,6 +44,8 @@ mod ct;
 #[cfg(test)]
 mod differential;
 mod felt;
+#[cfg(feature = "starknet-types-core")]
+mod starknet_types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
