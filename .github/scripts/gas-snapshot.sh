@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs `scarb test` and compares the gas estimates of the `gas_*` tests (one call each, and their
+# Runs `scarb test` (through scarb-test.sh) and compares the gas estimates of the `gas_*` tests (one call each, and their
 # shared setup alone in `gas_setup`; src/test_suite/test_gas.cairo) and of README's vector
 # (`tests::ecvrf_verify`) with .gas-snapshot.
 #
@@ -31,8 +31,9 @@ log=$(mktemp)
 measured=$(mktemp)
 trap 'rm -f "$log" "$measured"' EXIT
 
-# pipefail: a failing test fails the script here, whatever tee returns.
-scarb test 2>&1 | tee "$log"
+# `scarb test`, which also checks that the differential corpus's tests ran. pipefail: a failing
+# test fails the script here, whatever tee returns.
+bash .github/scripts/scarb-test.sh 2>&1 | tee "$log"
 
 # "test <path> ... ok (gas usage est.: <n>)" becomes "<path> <n>", without color codes.
 sed -E 's/\x1b\[[0-9;]*m//g' "$log" \

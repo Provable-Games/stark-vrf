@@ -1,4 +1,4 @@
-# Weekly version updates, one grouped PR per ecosystem.
+# Weekly version updates, one grouped PR per ecosystem and directory.
 # Scarb isn't a Dependabot ecosystem: the Cairo package has no dependencies, and Scarb's
 # versions (.tool-versions, the floor in Scarb.toml and ci.yml) are updated by hand.
 version: 2
@@ -23,8 +23,24 @@ updates:
       cargo:
         patterns: ["*"]
     ignore:
-      # arkworks types are in the crate's public API, and ark-ff is the prover's field
-      # arithmetic: a major bump (for Cargo, 0.5 -> 0.6 counts as one) is a deliberate
-      # decision, not a bot PR.
+      # arkworks is only a test oracle now: dev-dependencies here (the tests in src/), and
+      # the dudect harness's positive control in rust/ct-tests (the entry below). A major bump
+      # (for Cargo, 0.5 -> 0.6 counts as one) changes the oracle code in both crates, and in a
+      # grouped PR it would hold up every other update: it is made by hand, in both crates at
+      # once.
+      - dependency-name: "ark-*"
+        update-types: ["version-update:semver-major"]
+
+  # rust/ct-tests: the constant-time tooling (unpublished), a workspace with its own lockfile.
+  # Its dependencies are the crate's own and its arkworks oracle: updated alongside /rust.
+  - package-ecosystem: cargo
+    directory: "/rust/ct-tests"
+    schedule:
+      interval: weekly
+    groups:
+      cargo-ct-tests:
+        patterns: ["*"]
+    ignore:
+      # The same deliberate arkworks bumps as above.
       - dependency-name: "ark-*"
         update-types: ["version-update:semver-major"]

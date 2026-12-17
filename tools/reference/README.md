@@ -15,12 +15,10 @@ the suite's test vectors, `vectors/ecvrf-v1.json`.
 | `stark_vrf_ref.py` | The suite: Poseidon, the curve, the map and its hint, prove, verify with the spec's check order, and the differential digest |
 | `make_vectors.py` | Writes `vectors/ecvrf-v1.json`, byte for byte the same on every run; `--check` only compares |
 | `check.py` | Checks the spec's stated values (sections 2, 3, 4, 6.3 and 18), then recomputes every value in the JSON from its inputs; with `--full`, also the digest of 10,000 proofs (about 2 minutes) |
-| `check_unversioned.py` | Recomputes the unversioned construction's vectors (`vectors/ecvrf.json`) and README example from the spec's section 20, which shows the primitives match the earlier code's. It goes when those vectors do |
 
 ```sh
 python3 -I tools/reference/check.py              # about 3 seconds
 python3 -I tools/reference/check.py --full       # and the digest of 10,000 proofs, about 2 minutes
-python3 -I tools/reference/check_unversioned.py
 python3 -I tools/reference/make_vectors.py --check
 python3 -I tools/reference/stark_vrf_ref.py digest 10000   # the digest of 10,000 proofs, about 2 minutes
 ```

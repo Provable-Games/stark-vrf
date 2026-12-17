@@ -1,0 +1,49 @@
+name: Cairo mutations
+
+# tools/cairo-mutations/run.py: each curated mutation of the Cairo verifier (src/ecvrf.cairo)
+# must make `scarb test` fail, and a mutation that no longer applies to the source fails the
+# run. Several minutes on a hosted runner (57 mutations; 54 took 7), so it is not one
+# of ci.yml's jobs, which run on every PR without path filters: it runs on the PRs that change
+# the Cairo package or the runner, weekly, and on demand. It is not part of `ci-ok`, the
+# required check: a failure shows on the PR, and doesn't block its merge by itself. A stacked
+# PR retargeted to another base can bring Cairo files into its diff without a push:
+# cairo-mutations-base.yml runs the same job then. That is a workflow of its own because
+# GitHub's only trigger for a base change is `edited`, which every title and body edit fires
+# too: here, each of those would record a skipped run of this job at the head, newer than the
+# push's real result.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - Scarb.toml
+      - Scarb.lock
+      - .tool-versions
+      - "tools/cairo-mutations/**"
+      - .github/workflows/cairo-mutations.yml
+  schedule:
+    - cron: "47 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per PR (or branch) at a time, the newer cancelling the older: the group is shared with
+# cairo-mutations-base.yml's base changes.
+concurrency:
+  group: cairo-mutations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cairo-mutations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          tool-versions: .tool-versions
+          cache: false
+      - run: python3 -I tools/cairo-mutations/run.py

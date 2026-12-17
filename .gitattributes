@@ -1,0 +1,3 @@
+# Generated, and compared byte for byte by the freshness test: LF on every platform.
+tools/differential/corpus.json text eol=lf
+src/test_suite/differential.cairo text eol=lf

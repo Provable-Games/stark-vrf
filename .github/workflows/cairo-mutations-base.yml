@@ -1,0 +1,49 @@
+name: Cairo mutations after a base change
+
+# cairo-mutations.yml's job (tools/cairo-mutations/run.py), for a stacked PR retargeted to
+# another base, which can bring Cairo files into its diff without a push. GitHub's only trigger
+# for a base change is `edited`, which every title and body edit fires too, so this runs on any
+# edit of a PR that changes the Cairo package or the runner, and skips its job unless the base
+# changed. It is a workflow of its own, with a job of another name, so that the skipped runs
+# those edits record at the head are never newer runs of cairo-mutations.yml's job: the result
+# of the last push stays the one the PR shows. (A later edit can still record a skipped run of
+# this workflow after a base change's run.) Like cairo-mutations.yml, it is not part of `ci-ok`.
+on:
+  pull_request:
+    types: [edited]
+    paths:
+      - "src/**"
+      - Scarb.toml
+      - Scarb.lock
+      - .tool-versions
+      - "tools/cairo-mutations/**"
+      # cairo-mutations.yml's own file too, as when that workflow ran on base changes: a
+      # retargeted PR whose diff then changes it gets a run with the same steps.
+      - .github/workflows/cairo-mutations.yml
+      - .github/workflows/cairo-mutations-base.yml
+
+permissions:
+  contents: read
+
+# A base change takes cairo-mutations.yml's group, so the two never run at once for one PR and
+# the newer cancels the older; any other edit gets a group of its own, so that it cancels
+# nothing (its job is skipped).
+concurrency:
+  group: ${{ github.event.changes.base != null && format('cairo-mutations-{0}', github.ref) || format('cairo-mutations-edit-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  cairo-mutations-base-change:
+    if: github.event.changes.base != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # cairo-mutations.yml's steps: keep the two the same.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          tool-versions: .tool-versions
+          cache: false
+      - run: python3 -I tools/cairo-mutations/run.py

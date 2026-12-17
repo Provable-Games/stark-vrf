@@ -4,16 +4,33 @@ name: CI
 # passed: it is the one check to require on main, and it can't wait on a job a filter skipped.
 #
 # The suite's vectors (vectors/ecvrf-v1.json, the vectors of ECVRF-STARK-POSEIDON-SSWU-V1) are
-# checked on two sides:
+# checked on three sides:
 # - `reference`: the Python reference implementation (tools/reference/) recomputes every value
 #   but the 10,000-proof digest (`digest_large`, on the weekly and manual runs only), and
 #   src/test_suite/vectors_v1.cairo is the JSON's rendering (tools/render_cairo_vectors.py
 #   --check);
+# - `rust`: the Rust prover and verifier reproduce every value, intermediates included, and
+#   each rejection vector's exact error (rust/src/vectors.rs), all but `digest_large`;
 # - `cairo`: the Cairo verifier reproduces every value it computes, and rejects each rejection
 #   vector with its exact error (src/test_suite/test_vectors_v1.cairo).
-# The Rust prover still reproduces the unversioned construction's vectors (vectors/ecvrf.json,
-# rust/tests/vectors.rs) until it moves to the suite; `reference` also recomputes that file
-# from the spec's section 20.
+# The Rust prover reproduces each proof vector exactly and Cairo accepts each, so Cairo verifies
+# the Rust prover's proofs of them. Beyond the vectors, the differential corpus (proofs of the
+# Rust prover, each with 64 mutated variants, and the Rust verifier's result for each; see
+# rust/src/differential.rs) is checked on the same three sides: `rust` checks that it is the
+# committed seed's, `cairo` and `floor` that the Cairo verifier gives each variant the same
+# result (src/test_suite/test_differential.cairo), and `reference` that the reference does.
+#
+# Constant time and mutation testing:
+# - `ct-asm`: the constant-time code's release assembly has no conditional branch beyond its
+#   reviewed budgets, and dudect's timed windows hold what they time
+#   (.github/scripts/ct-asm-check.sh), on x86_64 (also cross-compiled for aarch64) and on an Arm
+#   runner, which also runs the crate's tests on aarch64 hardware (without FEAT_DIT, so far);
+# - `mutants`: cargo-mutants on the lines of rust/ the change touches
+#   (.github/scripts/mutants.sh diff).
+# Longer checks run weekly and on demand in their own workflows, outside `ci-ok`: weekly.yml
+# (dudect, every cargo-mutants mutant, the differential corpus for a fresh seed) and
+# cairo-mutations.yml (the Cairo verifier's mutations, also on PRs that change the package;
+# cairo-mutations-base.yml when such a PR's base changes).
 on:
   # `edited` fires on a change to the PR's title, body or base. No job has a condition on the
   # event's action, so every run runs every job.
@@ -24,7 +41,7 @@ on:
   workflow_dispatch:
   schedule:
     # Weekly, so that a new RustSec advisory against the unchanged rust/Cargo.lock (`deny`)
-    # shows up without a PR, and to check the reference's digest of 10,000 proofs (`reference`).
+    # shows up without a PR, and to check the digest of 10,000 proofs (`reference` and `rust`).
     - cron: "17 6 * * 1"
 
 permissions:
@@ -78,11 +95,12 @@ jobs:
           scarb-version: "2.12.2"
           cache: false
       - run: scarb build
-      - run: scarb test
+      # `scarb test`, and a check that the differential corpus's tests ran.
+      - run: bash .github/scripts/scarb-test.sh
 
   rust:
-    # One small crate (ark, starknet-crypto): a cold build and the tests take a few minutes
-    # on one vCPU, so slim, the cheapest runner, fits. Slim has no Rust toolchain; rustup
+    # One small crate, with arkworks and starknet-crypto as its tests' oracles: a cold build and
+    # the tests take a few minutes on one vCPU, so slim, the cheapest runner, fits. Slim has no Rust toolchain; rustup
     # installs the one rust/rust-toolchain.toml pins.
     runs-on: ubuntu-slim
     timeout-minutes: 15
@@ -122,16 +140,28 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      # Every test, including the vectors (rust/tests/vectors.rs).
+      # Every test, including the vectors (rust/src/vectors.rs), but the ignored ones: the
+      # differential corpus and the digest of 10,000 proofs, below.
       - run: cargo test --locked
+      # The committed differential corpus (tools/differential/corpus.json and its Cairo
+      # rendering, src/test_suite/differential.cairo) is the committed seed's: about 30 s on the
+      # hosted runner.
+      - name: The differential corpus is current
+        run: bash ../.github/scripts/cargo-test-ignored.sh differential::differential_corpus
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # The digest of 10,000 proofs that vectors/ecvrf-v1.json records (`digest_large`), as the
+      # reference's below: a release build and about 16 s, on the weekly and manual runs only.
+      - name: The digest of 10,000 proofs
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: bash ../.github/scripts/cargo-test-ignored.sh vectors::digest_of_10000_proofs --release
 
   deny:
     # RustSec advisories (vulnerable, unmaintained, unsound or yanked crates), licenses,
-    # duplicate versions and sources for rust/Cargo.lock, under rust/deny.toml. Nothing is
-    # compiled, but cargo-deny runs `cargo metadata`, so it needs cargo too.
+    # duplicate versions and sources for rust/Cargo.lock and rust/ct-tests/Cargo.lock, under
+    # rust/deny.toml. Nothing is compiled, but cargo-deny runs `cargo metadata`, so it needs
+    # cargo too.
     runs-on: ubuntu-slim
     timeout-minutes: 10
     env:
@@ -162,13 +192,17 @@ jobs:
           tool: cargo-deny@0.22.3
 
       - run: cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+      # rust/ct-tests, the constant-time tooling, has its own lockfile: the same checks under the
+      # same policy (rust/deny.toml).
+      - run: cargo deny --config rust/deny.toml --manifest-path rust/ct-tests/Cargo.toml --locked check advisories licenses bans sources
 
   reference:
     # The Python reference implementation (tools/reference/), written from docs/SPEC.md alone:
     # the spec's stated values, every value of vectors/ecvrf-v1.json recomputed from its inputs
     # (but `digest_large`, below), and the file exactly as make_vectors.py writes it; then the
-    # Cairo rendering of that file.
-    # Seconds, on the runner's own Python 3 (standard library only).
+    # Cairo rendering of that file; and the differential corpus.
+    # About a minute and a half on the hosted runner, on its own Python 3 (standard library
+    # only).
     runs-on: ubuntu-slim
     timeout-minutes: 20
     steps:
@@ -182,21 +216,171 @@ jobs:
       - run: python3 -I tools/render_cairo_vectors.py --check
       # The Cairo mutation runner's own tests, with a stub in place of scarb (seconds).
       - run: python3 -I tools/cairo-mutations/test_run.py
-      # the unversioned vectors (vectors/ecvrf.json) from the spec's section 20: this step
-      # goes with that file.
-      - run: python3 -I tools/reference/check_unversioned.py
+      # The reference gives every variant of the differential corpus the Rust verifier's result:
+      # about 20 s.
+      - run: python3 -I tools/reference/check_differential.py
       # The digest of 10,000 proofs that vectors/ecvrf-v1.json records (`digest_large`): a few
       # minutes, so only on the weekly and manual runs, not for every PR.
       - name: The digest of 10,000 proofs
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 -I tools/reference/check.py --full
 
+  ct-asm:
+    # The constant-time code's release assembly (.github/scripts/ct-asm-check.sh, with its
+    # checker's self-test), and the lints of rust/ct-tests, which nothing else builds. On x86_64,
+    # natively and cross-compiled for aarch64 (which needs only the target's standard library);
+    # on a GitHub-hosted Arm runner, natively, and with the crate's tests on aarch64 hardware.
+    # That runner's CPU (a Neoverse-N2 in 2026-12) shows no FEAT_DIT, so the DIT test runs only
+    # its path for a CPU without it; the step prints the CPU and whether it has FEAT_DIT. About
+    # 2 minutes on each, cold.
+    name: ct-asm (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          if [ "${{ matrix.arch }}" = x86_64 ]; then rustup target add aarch64-unknown-linux-gnu; fi
+          # rust-cache runs `rustc -vV` from the repository root (see the `rust` job).
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-ct
+          workspaces: |
+            rust/ct-tests -> target
+            rust -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Lint rust/ct-tests
+        working-directory: rust/ct-tests
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+      - name: The assembly, native
+        run: bash ../.github/scripts/ct-asm-check.sh
+      - name: The assembly, cross-compiled for aarch64
+        if: matrix.arch == 'x86_64'
+        run: bash ../.github/scripts/ct-asm-check.sh aarch64-unknown-linux-gnu
+      # The timer it would use, and the statistic's self-test (dudect itself is weekly.yml's).
+      - name: dudect's self-test
+        working-directory: rust/ct-tests
+        run: cargo run --locked --release --bin dudect -- --self-test
+      - name: The crate's tests on aarch64, the DIT test among them
+        if: matrix.arch == 'aarch64'
+        run: |
+          lscpu | grep -E '^(Vendor ID|Model name|BIOS Model name):' || true
+          echo "FEAT_DIT in /proc/cpuinfo: $(grep -m1 -ow dit /proc/cpuinfo || echo no)"
+          cargo test --locked
+          cargo test --locked --lib dit -- --nocapture
+
+  mutants:
+    # cargo-mutants on the lines of rust/ that the change touches (.github/scripts/mutants.sh
+    # diff), under rust/.cargo/mutants.toml: every mutant must be caught. In a pull_request run,
+    # HEAD is the PR merged into its base and HEAD^1 the base (hence the depth of 2; a push to
+    # main checks out the whole history, for its previous head, below); a change
+    # with no mutant (none in rust/src/) ends in seconds. A few minutes for a typical change;
+    # weekly.yml runs every mutant.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      # Copy rust/target, built below, into cargo-mutants' build directory.
+      MUTANTS_ARGS: --copy-target=true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull_request run needs HEAD and its parent; a push, the history back to its
+          # previous head (below): all of it, fetched by the checkout with its own token.
+          # (the string '0': a number 0 is falsy in an expression, and `&& 0 || 2` would give 2)
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-mutants
+          workspaces: rust -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The release binary, its SHA-256 checked by install-action.
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # The unmutated test build, in rust/target: rust-cache keeps it (saved from main), and
+      # cargo-mutants copies it (--copy-target) rather than build every dependency again.
+      - name: The unmutated build
+        working-directory: rust
+        run: cargo test --locked --lib --no-run
+      # The change: in a pull_request run, HEAD^1 (the base). A push to main can bring several
+      # commits, so there the diff starts at the push's previous head (`before`), which the
+      # full checkout of a push has. Without a usable `before` (a new branch, or one that isn't
+      # an ancestor), HEAD^1.
+      - name: cargo-mutants on the change
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base=HEAD^1
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            if git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
+              base=$BEFORE
+            else
+              echo "::warning::the push's previous head $BEFORE is not an ancestor of HEAD; testing HEAD^1..HEAD"
+            fi
+          fi
+          echo "cargo-mutants on the lines of rust/ changed since $base"
+          bash .github/scripts/mutants.sh diff "$base"
+      - name: cargo-mutants' report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-diff
+          path: target/mutants/mutants.out
+          retention-days: 14
+
   ci-ok:
     # The check to require on main. It runs whatever happened to the jobs above and passes only
     # if every one of them succeeded: a failed, cancelled or skipped job fails it.
     name: ci-ok
     if: always()
-    needs: [cairo, floor, rust, deny, reference]
+    needs: [cairo, floor, rust, deny, reference, ct-asm, mutants]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

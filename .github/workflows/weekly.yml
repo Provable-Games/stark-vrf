@@ -1,0 +1,160 @@
+name: Weekly
+
+# Checks too long for every PR, weekly and on demand ("Run workflow" in Actions). None is part
+# of ci.yml's `ci-ok`, the required check: each fails its own run. Each job runs one script,
+# which runs the same way locally.
+# - `dudect` (advisory): the timing tests of the constant-time code (.github/scripts/dudect.sh),
+#   on x86_64 and on an Arm runner. A constant-time class with |t| > 4.5 warns and with
+#   |t| > 10 fails; a positive control must exceed 10 or it fails; an A/A run (the noise floor)
+#   is informational and never warns or fails on its |t|; an undefined statistic fails, in
+#   every kind. A crop whose times are one value in both classes is
+#   an "equal crop", reported without a t; a test with no crop that isn't equal is undefined.
+#   The table is in the run's summary and artifacts.
+# - `mutants`: every cargo-mutants mutant of the Rust crate (.github/scripts/mutants.sh full).
+# - `differential`: the differential corpus for a fresh random seed
+#   (.github/scripts/differential-fresh.sh): Cairo and the reference must give every variant
+#   the Rust verifier's result. The log starts with the seed, and a failure names the command
+#   that reproduces it.
+# The Cairo verifier's mutations have their own workflow (cairo-mutations.yml), and ci.yml's
+# weekly run checks the digests of 10,000 proofs.
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      ct_scale:
+        description: dudect's sample scale (CT_SCALE; 1 is the harness's counts)
+        default: "1"
+      seed:
+        description: The differential corpus's seed, a decimal u64 (empty for a random one)
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  dudect:
+    name: dudect (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # About 2 minutes of measurements at CT_SCALE=1, after a cold build.
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CT_SCALE: ${{ inputs.ct_scale || '1' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-dudect
+          workspaces: rust/ct-tests -> target
+          # Saved from main only (the repository's cache policy), not from a manual run elsewhere.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: bash .github/scripts/dudect.sh
+        env:
+          OUT: dudect-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dudect-${{ matrix.arch }}
+          path: dudect-out/
+          retention-days: 90
+
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      # The release binary, its SHA-256 checked by install-action.
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-mutants@27.1.0
+
+      - run: bash .github/scripts/mutants.sh full
+      - name: cargo-mutants' report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-full
+          path: target/mutants/mutants.out
+          retention-days: 90
+
+  differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
+        with:
+          tool-versions: .tool-versions
+          cache: false
+
+      - name: Install rustup and the pinned toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-differential
+          workspaces: rust -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: The corpus of a fresh seed, in Cairo and the reference
+        env:
+          SEED: ${{ inputs.seed }}
+        run: bash .github/scripts/differential-fresh.sh ${SEED:+"$SEED"}

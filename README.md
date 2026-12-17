@@ -14,9 +14,9 @@ It contains two parts:
 
 The first release, 0.1.0, will implement the versioned suite `ECVRF-STARK-POSEIDON-SSWU-V1`,
 specified in [docs/SPEC.md](docs/SPEC.md), which changes every proof and output. In this
-repository, the Cairo verifier already implements the suite (see
-[Verification in Cairo](#verification-in-cairo)), and the Rust crate still implements the
-unversioned construction, which the rest of this README describes.
+repository, the Rust crate (the usage below) and the Cairo verifier (see
+[Verification in Cairo](#verification-in-cairo)) already implement the suite; the sections that
+don't say otherwise still describe the unversioned construction.
 
 ## Changes from upstream
 
@@ -50,65 +50,74 @@ unversioned construction, which the rest of this README describes.
 * **Upstream's Rust proofs:** proofs made by upstream's Rust crate from `fe2ff71` to
   `f0a6d10` used the broken encoding, so the Cairo verifier rejected them. Before `fe2ff71`, the
   same crate version used a correct encoding: the README vector from then is the unversioned construction's example
-  (`sk = 190`, `seed = [42]`), which `tools/reference/check_unversioned.py` still reproduces. The
-  Cairo example below is the suite's, for the same key and alpha, and differs from it.
+  (`sk = 190`, `seed = [42]`). The Cairo example below is the suite's, for the same key and
+  alpha, and differs from it.
 
 ## Usage
 
 ### Proof generation (Rust)
 
+The example's RNG needs these dependencies; any `rand_core` 0.10 `CryptoRng` will do:
+
+```toml
+[dependencies]
+stark-vrf = { git = "https://github.com/Provable-Games/stark-vrf" }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rand_core = "0.10"
+```
+
 ```rust
-use stark_vrf::{error::Result, Proof, ScalarValue, SecretKey, StarkCurve, StarkVRF};
+use stark_vrf::{Felt, Point, Proof, SecretKey};
 
-fn it_generates_proof() -> Result<Proof<StarkCurve>> {
-    // The key is wiped from memory when dropped, and has no Debug or Clone.
-    let secret_key = SecretKey::from_scalar(ScalarValue!("190"))?;
-    let ecvrf = StarkVRF::new(secret_key.public_key())?;
+fn prove() -> stark_vrf::Result<(Point, Proof, Felt)> {
+    // Any cryptographically secure RNG (`rand_core::CryptoRng`); here the operating
+    // system's, through getrandom.
+    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+    // Or `SecretKey::from_bytes_be(&bytes, &mut rng)?` for a key x in [1, n). The key is
+    // wiped when dropped, can't be cloned or printed, and computes its public key once.
+    let secret_key = SecretKey::generate(&mut rng);
+    let public_key = secret_key.public_key();
 
-    let seed = &[ScalarValue!("42")];
-    ecvrf.prove(&secret_key, seed)
+    // alpha is a sequence of felts. The RNG only blinds the computation: the proof and
+    // beta depend on the key and alpha alone.
+    let alpha = [Felt::from(42u64)];
+    let (proof, beta) = secret_key.prove(&alpha, &mut rng)?;
+    // Publish the public key and the proof (with alpha); beta is the VRF output.
+    Ok((public_key, proof, beta))
 }
 ```
 
-See [Side channels](#side-channels-rust-prover) before running the prover where its timing
-can be observed.
-
-### Hints for fast verification
-
-Verification needs a square root in the base field, which is expensive in Cairo. The prover
-supplies it instead, as the `sqrt_ratio_hint`, and Cairo only checks it by squaring:
-
-```rust
-let sqrt_ratio_hint = ecvrf.hash_to_sqrt_ratio_hint(seed);
-```
-
-For proofs of the unversioned construction, either square root worked: its Cairo verifier
-normalized the sign. The
-Cairo verifier in this repository implements `ECVRF-STARK-POSEIDON-SSWU-V1`, which accepts only
-the canonical hint, the root with `sgn0(y) == sgn0(u)` (`docs/SPEC.md`, section 6.3), and
-returns `Err(Error::InvalidHint)` for the other.
+`prove` returns the proof and its output, beta, after checking that the proof verifies.
+The proof carries its `sqrt_ratio_hint`, the square root the Cairo verifier would otherwise
+compute; only the canonical one verifies. The prover's side-channel requirements and
+countermeasures are in the specification, section 16.6.
 
 ### Verification and the output (Rust)
 
 ```rust
-ecvrf.verify(&proof, seed)?;
-let random_word = ecvrf.proof_to_hash(&proof)?;
+use stark_vrf::{verify, Felt, Point, Proof};
+
+// The verifier has the public key, alpha and the proof.
+fn output(public_key: &Point, alpha: &[Felt], proof: &Proof) -> stark_vrf::Result<Felt> {
+    verify(public_key, alpha, proof)
+}
 ```
 
-Rust's `verify` returns `Result<()>`, not the output: call `proof_to_hash` on the same proof,
-and only after `verify` returned `Ok(())`, since `proof_to_hash` verifies nothing (see
-[Security notes](#security-notes)).
+`verify` returns beta, the same felt that `prove` returned, or the first check that failed,
+in this order, as the suite's Cairo verifier does: `InvalidPublicKey` (the key is not a point of the
+curve), `InvalidPoint` (gamma is not), `InvalidScalar` (`s` is not below the group order),
+`InvalidHint` (the hint is not the canonical square root), `ProofVerificationError` (the
+proof doesn't verify). It never panics. There is no `proof_to_hash`: beta comes only from
+`prove` and `verify`.
 
-`ECVRF::new` rejects an invalid public key (`InvalidPublicKey`). `verify` then returns, in
-this order: `InvalidPoint` if gamma is the identity or not a point of the curve's prime-order
-group, then if U or V is the identity; `ScalarOutOfRange` if the recomputed challenge is at or
-above the curve order n; and `ProofVerificationError` if it doesn't equal c.
+[`Felt`](rust/src/felt.rs) holds a field element as its canonical 32 big-endian bytes, below
+the Stark prime; it converts to other felt types (for example `starknet-types-core`'s) through
+`to_bytes_be` and `from_bytes_be`, and parses and prints hex (`Felt::from_hex`, `Display`).
 
 ### Verification in Cairo
 
-The Cairo verifier implements the suite `ECVRF-STARK-POSEIDON-SSWU-V1` (`docs/SPEC.md`). The
-Rust prover in this repository still makes proofs of the unversioned construction, which it
-rejects, until it moves to the suite.
+The Cairo verifier implements the suite `ECVRF-STARK-POSEIDON-SSWU-V1` (`docs/SPEC.md`), as the
+Rust crate in this repository does: it accepts the Rust prover's proofs.
 
 ```cairo
 use stark_vrf::ecvrf::{ECVRFImpl, Point, Proof};
@@ -161,8 +170,8 @@ step 4.
 
 ## Security notes
 
-These notes describe the unversioned construction, which the Rust crate in this repository still
-implements. The Cairo verifier implements `ECVRF-STARK-POSEIDON-SSWU-V1`: for it, see
+These notes describe the unversioned construction. The Rust crate and the Cairo verifier in this
+repository implement `ECVRF-STARK-POSEIDON-SSWU-V1`: for them, see
 `docs/SPEC.md`, sections 13 (canonical proofs: the hint is unique and `s` must be below n, so a
 third party can't turn a valid proof into another; the key holder can still make many, one
 per nonce, all with the same beta, so key on alpha or beta, never on proof bytes) and 16
@@ -205,92 +214,116 @@ per nonce, all with the same beta, so key on alpha or beta, never on proof bytes
   asserts at compile time that the cofactor is exactly `[1]`, so any other fails
   `cargo build` (but not `cargo check`).
 
-**Planned.** A future, versioned release, which will change proofs and outputs, is planned to
-address four limitations: the prover's field arithmetic isn't fully constant time (see
-[Side channels](#side-channels-rust-prover)); the nonce isn't bound to H (as in RFC 9381) or to
-a domain tag (an addition of this project's own); there is no suite string or
-domain-separation tag; and proofs are malleable.
+**Planned before the suite, done in this repository.** The README listed four limitations for
+a future, versioned release: the prover's field arithmetic wasn't fully constant time; the nonce wasn't
+bound to H or to a domain tag; there was no suite string or domain-separation tag; and proofs
+were malleable. The suite `ECVRF-STARK-POSEIDON-SSWU-V1` (`docs/SPEC.md`) addresses all four,
+and the Rust crate and the Cairo verifier in this repository implement it (for the prover, see
+[Side channels](#side-channels-rust-prover)).
 
 ## Side channels (Rust prover)
 
-`prove` handles the secret key and the nonce as follows:
+`SecretKey::generate`, `SecretKey::from_bytes_be` and `prove` are written to run in constant
+time in the key, the nonce and alpha's value (alpha's length is public), as `docs/SPEC.md`,
+section 16.6, requires; the crate's documentation (Side channels) lists the assumptions this
+rests on:
 
-- Every scalar multiplication by the secret key or the nonce (`sk * G`, `sk * H`, `k * G`,
-  `k * H`) is a Montgomery ladder over all 252 bits of the scalar, with complete addition
-  formulas and constant-time conditional swaps: the sequence of group operations is the same
-  for every scalar. (The ladder returns early, without the final inversion, when the result is
-  the identity, which never happens here: the key and the nonce are in [1, n), and G and H are
-  not the identity.) arkworks' own multiplication skips leading zero bits and adds
-  conditionally, which leaks the nonce's bit length (the Minerva class of attacks, where a
-  lattice attack recovers the key from many timed proofs).
-- Results are converted to affine coordinates by Fermat inversion, not arkworks' binary
-  extended Euclid.
-- `SecretKey` has no `Debug`, `Display`, `Clone` or serialization, and is wiped on drop.
-  The nonce, the input and the bits of its hash, the integer converted to it, and the
-  ladder's state are wiped after use. Poseidon absorbs its inputs one by one, without a heap
-  buffer.
-- `map_to_curve(sk)`, which the nonce derivation needs and which is not constant time, runs
-  once per `SecretKey`, not once per proof.
+* **The arithmetic is the crate's own** (`rust/src/ct/`): the base field and the scalar field
+  in Montgomery form, with masked final subtractions and comparisons; inversion by Fermat's
+  little theorem; RFC 9380's `sqrt_ratio` with fixed loops; the map and the hint's sign
+  choice with masked selects; Poseidon over secret inputs. No arkworks or starknet-crypto code
+  runs.
+* **Scalar multiplications by the key and the nonce** are a Montgomery ladder of fixed length
+  over the blinded scalar `k + r * n`, with `r` a fresh odd random 128-bit integer (384 steps),
+  with complete addition formulas (Renes, Costello and Batina 2016), masked swaps, and
+  randomized projective coordinates for the input point.
+* **Only public outcomes branch:** an invalid key (`from_bytes_be`), a nonce out of range, a
+  failed self-check, and in `generate` a draw that reduces to 0 mod n, which is drawn again
+  (probability about 2^-251 per draw with a working RNG; after four such draws in a row, it
+  panics). Loops run over public lengths only, such as alpha's. The self-check runs
+  every check of `verify` as masks; `verify` itself runs the same code.
+* **Wiping:** `SecretKey` and the internal holders of secrets (the secret scalars, the
+  blinding values, the nonce's hasher) are wiped when dropped, with volatile writes, and so
+  are the secret values the prover names (the nonce, u, H, the hint, U and V, and the
+  self-check's values); a proof that fails its self-check, and its beta, are wiped before the
+  error returns. The arithmetic's own intermediate values are not (see below).
+  `rust/src/ct/mod.rs` states these rules. Key construction, `prove` and `verify` make no heap
+  allocation (a test counts them).
+* **Arm's data-independent timing,** beyond section 16.6's requirements: on aarch64, key
+  construction and `prove` set PSTATE.DIT for their duration, on CPUs with FEAT_DIT, and then
+  restore it.
 
-This is **not a constant-time implementation**, and these leaks remain:
+How it is checked here:
 
-- The field arithmetic is arkworks' (`ark-ff`): Montgomery multiplication and `into_bigint`
-  end with a data-dependent conditional subtraction, and `k + c * sk` is computed with it.
-- Poseidon over the secret nonce key (starknet-crypto) is not constant time.
-- `SecretKey::from_scalar` runs the variable-time `map_to_curve(sk)` once.
-- There is no scalar blinding and no randomized projective coordinates: the prover is
-  deterministic and takes no randomness.
-- Wiping is best effort. These stay in memory:
-  - starknet-crypto's `Felt`s, which can't be wiped in this build (starknet-types-core's
-    `secret-felt` feature is off): the nonce key's coordinates as felts, the Poseidon sponge's
-    state and buffer, and the hash it returns;
-  - the integer that `into_bigint` returns when a field element is converted to a felt (its
-    bytes are wiped);
-  - copies made by value: the integer `hash_private` returns, the copy `from_bigint` takes, and
-    the nonce as an `Option<ScalarField>` before it is wrapped;
-  - copies inside arkworks, lambdaworks (`to_bits_le`) and Poseidon, and any copy of the key
-    the caller made before building the `SecretKey`.
+* **The assembly:** `.github/scripts/ct-asm-check.sh` builds the constant-time code (through
+  `rust/ct-tests`, which compiles `rust/src/ct/` as it is) in the release profile with one
+  codegen unit, for x86_64 and aarch64 Linux, and reads its assembly. Every function reachable
+  from the probes (key construction, `prove`, the ladders, the field operations, Poseidon and
+  the map) whose assembly is in the build may have no conditional branch beyond a reviewed
+  budget (loop counters, and a few on public values) and no indirect call; `memcpy`, the one
+  call out of the build it allows, is not checked. Each ladder must keep its loop branch, a
+  control that branches must be found, and on aarch64 the DIT switches must surround the work
+  they guard. CI's `ct-asm` job runs it, on x86_64 and on an Arm runner.
+* **Timing:** dudect (`.github/scripts/dudect.sh`, weekly and advisory, on x86_64 and Arm
+  runners): Welch's t-test between a fixed and a random class of inputs, for key
+  construction, `prove` (by key and by alpha) and the map, with arkworks' variable-time code
+  as the positive control.
+* **Tests:** `compile_fail` doctests (the key can't be cloned, copied or printed), wiping on
+  drop, the allocation count, a self-check that catches injected faults, and outputs that
+  don't depend on the RNG.
 
-So do not let an attacker time many proofs from one key (for example a public proving
-service) without further protection.
+What remains:
 
-`cargo deny` (see [Development](#development)) ignores `RUSTSEC-2026-0387` (crypto-bigint:
-secret-dependent branches in operations meant to be constant time): starknet-crypto uses
-crypto-bigint only in its RFC 6979 nonce generator, which this crate never calls.
+* **`black_box` is best effort.** The masks rely on `core::hint::black_box` to keep LLVM from
+  turning them back into branches, which Rust documents as best effort. The assembly check
+  fails on any conditional branch beyond its reviewed budgets, in the build it checks; a
+  data-dependent branch that took the place of a budgeted one (a loop counter's) would pass.
+* **One build is checked.** The assembly check reads one configuration: Rust 1.100.1, the
+  release profile, one codegen unit, no LTO, and the baseline x86_64 and aarch64 Linux
+  targets. A consumer's build (another compiler, optimization level or `target-cpu`, or LTO,
+  which can inline this crate into its callers) makes other machine code, which nothing here
+  checks. The check reads branches and calls only, not memory addresses (the code indexes no
+  memory by a secret) or instruction timing.
+* **Timing on hardware is unverified.**
+* **DIT on aarch64:** Arm guarantees that data-processing instructions' timing doesn't depend
+  on their data only with PSTATE.DIT set, on CPUs with FEAT_DIT. The crate sets it only during
+  key construction and `prove`; `enable_dit()` sets it for the whole calling thread, for a
+  caller that also handles the key's bytes. The switch has been checked in the assembly only,
+  not run on a CPU that has FEAT_DIT. Without it, constant time on Arm rests on how the core
+  is built.
+* **Wiping is best effort.** It covers the variables and buffers the code keeps secrets in.
+  The arithmetic's intermediate values (a field operation's limbs, a point addition's or a
+  Poseidon round's sums, a ladder step, the map's intermediates) and the copies the compiler
+  makes on its own, in registers and stack spill slots, stay until overwritten; moving a
+  `SecretKey` leaves its old bytes behind (box it to keep it in one place); and the caller's
+  copies of the key's bytes are the caller's to wipe.
+* **The RNG only blinds.** A broken RNG, even one that returns only zeros, costs the blinding,
+  not correctness: outputs never depend on it, and `prove` never loops on it.
+  `SecretKey::generate` draws the key itself from the RNG, which must then be cryptographically
+  secure.
+
+Before you expose the prover's timing to an attacker who can time many proofs from one key
+(for example through a public proving service), measure it on your own hardware and build.
+
+The published crate's dependencies are `rand_core` and `zeroize`. `rust/deny.toml` ignores two
+advisories, both against test oracles only (the crate's dev-dependencies):
+`RUSTSEC-2026-0387` (crypto-bigint, through starknet-crypto, whose code that uses it the tests
+never call) and `RUSTSEC-2024-0436` (paste, unmaintained, through ark-ff).
 
 ## Test vectors
 
 `vectors/ecvrf-v1.json` holds the test vectors of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`
 (`docs/SPEC.md`, section 18), written and checked by the reference implementation in
-`tools/reference/`. The Cairo verifier is checked against them:
-`tools/render_cairo_vectors.py` renders them as `src/test_suite/vectors_v1.cairo` (CI checks
-that the rendering is current), and `src/test_suite/test_vectors_v1.cairo` checks every value
-the verifier computes, and every rejection's exact error. After a change to the JSON, run
-`python3 -I tools/render_cairo_vectors.py`. The rest of this section is about
-`vectors/ecvrf.json`, the unversioned construction's vectors, which the Rust prover and
-`tools/reference/check_unversioned.py` still check.
+`tools/reference/`. Both implementations are checked against them:
 
-`vectors/ecvrf.json` has 16 proof vectors (both SSWU branches, alphas of 0 to 31 felts), each
-with its secret key, so other implementations can check their prover too, and three
-`map_to_curve` vectors (an input u and its point, with no key), including the exceptional
-u = 0.
+* `rust/src/vectors.rs` checks that the Rust prover and verifier reproduce every value,
+  intermediates included, and each rejection vector's exact error.
+* `tools/render_cairo_vectors.py` renders them as `src/test_suite/vectors_v1.cairo` (CI checks
+  that the rendering is current), and `src/test_suite/test_vectors_v1.cairo` checks every value
+  the Cairo verifier computes, and every rejection's exact error.
 
-* `rust/tests/vectors.rs` checks that the prover reproduces every value of the proof vectors,
-  and that arkworks' map gives the `map_to_curve` vectors' points (and that each of their
-  hints squares to the right value).
-* A unit test in `rust/src/ecvrf.rs` checks that the prover's hint function gives exactly the
-  `map_to_curve` vectors' hints, from a copy of them (`MAP_TO_CURVE`): the crate's package
-  can't read the JSON.
-* `tools/reference/check_unversioned.py` recomputes the proof and map vectors, and the unversioned
-  construction's README example, from `docs/SPEC.md`, section 20.
-* CI runs the first two in its `rust` job and the third in its `reference` job.
-
-After an intended change to the prover's outputs, update the expected values in
-`vectors/ecvrf.json`, and review each change. For the proof vectors,
-`cargo test --locked --test vectors` (in `rust/`) fails on the first value that differs, and
-prints the prover's new one. A changed `map_to_curve` hint shows only in
-`cargo test --locked --lib` (the unit test above): update it in the JSON and in
-`MAP_TO_CURVE` both. Then run `python3 -I tools/reference/check_unversioned.py`.
+After a change to the JSON, run `python3 -I tools/render_cairo_vectors.py`. The unversioned
+construction's vectors, `vectors/ecvrf.json`, are in this repository's history before the suite.
 
 ## Gas
 
@@ -332,22 +365,44 @@ bash .github/scripts/gas-snapshot.sh   # scarb test, then the gas snapshot
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+bash ../.github/scripts/cargo-test-ignored.sh differential::differential_corpus   # it is current
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 
-# Dependencies, at the repository root (cargo-deny 0.22.3)
+# Dependencies, at the repository root (cargo-deny 0.22.3), of the crate and of rust/ct-tests
 cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+cargo deny --config rust/deny.toml --manifest-path rust/ct-tests/Cargo.toml --locked check advisories licenses bans sources
 
 # The reference implementation and its vectors, at the repository root (tools/reference/)
 python3 -I tools/reference/check.py
 python3 -I tools/reference/make_vectors.py --check
 python3 -I tools/render_cairo_vectors.py --check   # the Cairo tests' rendering of them
-python3 -I tools/reference/check_unversioned.py
+python3 -I tools/reference/check_differential.py   # the differential corpus
+
+# Constant time, at the repository root: the release assembly (x86_64, and aarch64 cross-
+# compiled or native), and the lints of rust/ct-tests
+bash .github/scripts/ct-asm-check.sh
+bash .github/scripts/ct-asm-check.sh aarch64-unknown-linux-gnu
+(cd rust/ct-tests && cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings)
+
+# Mutation testing of the lines of rust/ a change touches (cargo-mutants 27.1.0)
+bash .github/scripts/mutants.sh diff origin/main
 ```
 
 The Cairo tests are in `src/test_suite/`: the suite's vectors (`vectors/ecvrf-v1.json`,
-rendered as `vectors_v1.cairo` by `tools/render_cairo_vectors.py`), the verifier's own checks
-and a no-panic sweep of `verify`, and the gas tests. The Rust tests are in `rust/src/` and
-`rust/tests/`.
+rendered as `vectors_v1.cairo` by `tools/render_cairo_vectors.py`), the differential corpus
+(`differential.cairo`), the verifier's own checks and a no-panic sweep of `verify`, and the gas
+tests. The Rust tests are in `rust/src/` (`tests.rs`, `vectors.rs`, `differential.rs` and each
+module's own).
+
+**Differential corpus.** `rust/src/differential.rs` makes, from a seed, 256 proofs of the Rust
+prover, each with 64 mutated variants (every field of the key and the proof changed, pairs of
+failing checks, the key holder's proof with U = V = O, ...), with the Rust verifier's result for
+each. It is committed as `tools/differential/corpus.json` and as its Cairo rendering,
+`src/test_suite/differential.cairo`; the Cairo verifier and the reference
+(`tools/reference/check_differential.py`) must give every variant the same result, by error
+variant. After a change to the Rust verifier's results, or to the generator, rewrite both
+files with `STARK_VRF_DIFFERENTIAL_WRITE=1 bash .github/scripts/cargo-test-ignored.sh
+differential::differential_corpus`, and review the diff.
 
 **Gas snapshot.** `.gas-snapshot` holds cairo-test's gas estimates for the `gas_*` tests
 (`src/test_suite/test_gas.cairo`) and for the specification's example (`tests::ecvrf_verify`).
@@ -364,16 +419,41 @@ pushed to, and when its title, body or base is edited), on pushes to `main`, wee
 new advisory against an unchanged `rust/Cargo.lock` shows up) and on demand. GitHub starts no
 `pull_request` run while the PR has a merge conflict, or for an edit made with a workflow's
 `GITHUB_TOKEN`. Every run runs all its jobs: `cairo`, `floor` (Scarb 2.12.2: build and test),
-`rust`, `deny` and `reference`, as above, and `ci-ok`, which passes only if all five
+`rust`, `deny`, `reference`, `ct-asm` (on x86_64 and on an Arm runner, which also runs the
+Rust tests on aarch64; its CPU has no FEAT_DIT, so the DIT test runs only its path for a CPU
+without it) and `mutants`, as above, and `ci-ok`, which passes only if all of them
 succeeded. `main`'s ruleset should require `ci-ok` and require branches to be up to date before
 merging, since a PR's run isn't repeated when another PR merges into `main`.
 
-**Dependabot** (`.github/dependabot.yml`) proposes updates weekly, as one grouped pull request
-for the GitHub Actions and one for the Cargo dependencies, except semver-major updates of
-`ark-*`: arkworks' types are in the crate's public API, so such a bump is a deliberate change.
+**Weekly checks**, also on demand (Actions, "Run workflow"), outside `ci-ok`, each a script
+that runs the same way locally:
 
-**Before publishing a package**, check its license files. `rust/LICENSE` and `rust/NOTICE` are
-symlinks to the root files, which cargo packages as their full texts only in a checkout where
-git created the symlinks (not with `core.symlinks=false`): check the LICENSE and NOTICE in the
-`.crate` that `cargo package --locked` writes. For the Cairo package, check that the archive
+* `.github/workflows/weekly.yml`: dudect (`.github/scripts/dudect.sh`, advisory: the timing
+  tests of the secret key, alpha and the map, an A/A run and positive controls, on x86_64 and
+  aarch64; a constant-time class with |t| > 4.5 warns and with |t| > 10 fails, a positive
+  control must exceed 10, and an A/A run is informational (its |t| never warns or fails); a
+  crop whose times are one value in both classes is an "equal crop", reported without a t,
+  and a test with no crop that isn't equal (undefined, in every kind), or a control that
+  doesn't show, fails; the table is in the run's summary), every
+  cargo-mutants mutant (`mutants.sh full`), and the differential corpus for a fresh random seed
+  (`differential-fresh.sh [SEED]`, which prints the seed).
+* `.github/workflows/cairo-mutations.yml`: `python3 -I tools/cairo-mutations/run.py`, each
+  curated mutation of the Cairo verifier must fail `scarb test`; also on the PRs that change
+  the Cairo package or the runner, when they are opened or pushed to, and, in
+  `cairo-mutations-base.yml`, when such a PR's base changes (a workflow of its own, so that
+  the skipped runs of title and body edits never stand in front of a push's result).
+* `ci.yml`'s weekly run adds the digests of 10,000 proofs: `python3 -I tools/reference/check.py
+  --full` and `bash .github/scripts/cargo-test-ignored.sh vectors::digest_of_10000_proofs
+  --release`.
+
+**Dependabot** (`.github/dependabot.yml`) proposes updates weekly, as one grouped pull request
+for the GitHub Actions, one for the crate's Cargo dependencies and one for `rust/ct-tests`'s,
+except semver-major updates of `ark-*`. arkworks is only the tests' oracle, in both crates, so
+such a bump changes the oracle code in both, and is made by hand, in both at once.
+
+**Before publishing a package**, check its contents. `rust/LICENSE`, `rust/NOTICE` and
+`rust/vectors/ecvrf-v1.json` are symlinks to the root files, which cargo packages as their full
+contents only in a checkout where git created the symlinks (not with `core.symlinks=false`):
+check them in the `.crate` that `cargo package --locked` writes, and run `cargo test --locked`
+in it. For the Cairo package, check that the archive
 from `scarb package` has NOTICE beside LICENSE.

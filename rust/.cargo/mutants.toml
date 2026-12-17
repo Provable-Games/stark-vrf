@@ -1,0 +1,29 @@
+# cargo-mutants (https://mutants.rs/): run from rust/, for example
+#   STARK_VRF_VECTORS=$PWD/../vectors/ecvrf-v1.json cargo mutants --timeout 60 --file src/ct/vrf.rs
+# The vector tests read vectors/ecvrf-v1.json, a symlink to ../../vectors/ecvrf-v1.json, which
+# points outside the tree that cargo-mutants copies: STARK_VRF_VECTORS gives them its path. No mutant may survive outside the exclusions below,
+# each with its reason.
+examine_globs = ["src/**/*.rs"]
+# The tests are the library's unit tests (src/tests.rs, src/vectors.rs and each module's own):
+# the doctests only add the compile_fail checks, which no mutant of a function body changes.
+additional_cargo_args = ["--lib"]
+
+exclude_re = [
+    # Arm's data-independent timing: what these functions do is under
+    # `cfg(target_arch = "aarch64")` and needs a CPU with FEAT_DIT. Elsewhere `enable_dit`
+    # returns false, `dit_enabled` None and the guard does nothing, so most of their mutants
+    # are equivalent there. `dit_is_set_and_restored_where_the_cpu_has_it` checks them on Arm.
+    '^src/ct/dit\.rs:',
+    # `sqrt_ratio`'s c4 = 2^192 - 1 (`[!0, !0, !0, 0]`): with any exponent e in its place, tv4
+    # is (u v^(2e + 1))^c2, still in the subgroup of order 2^192 and a square exactly when
+    # u / v is, so the result is still a square root of u / v (or of Z u / v), with the same
+    # flag; only which of the two roots comes out may change. RFC 9380 leaves that open and
+    # every caller fixes the sign, so these mutants are equivalent.
+    'delete ! in Fp::sqrt_ratio$',
+    # The public `enable_dit` returns the core's, which is false on every target but aarch64
+    # with FEAT_DIT, so `false` is its value there: equivalent off Arm. `true` is caught.
+    '^src/lib\.rs:.*replace enable_dit -> bool with false$',
+    # map_to_curve_checked's `first | second`: the two branches can't both fit (that would
+    # need N = Z N, and N != 0), so `|` and `^` agree on every input.
+    'replace \| with \^ in map_to_curve_checked$',
+]
