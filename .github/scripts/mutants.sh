@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Mutation testing of the Rust crate (rust/) with cargo-mutants, under rust/.cargo/mutants.toml:
 # every mutant must be caught (or fail to build), outside that file's exclusions.
+# The builds use the `mutants` profile of rust/Cargo.toml (dev at opt-level 1, no debug info),
+# which mutants.toml selects.
 #
 # Usage: mutants.sh diff [BASE]   the mutants of the lines of rust/ changed from the merge base
 #                                 of BASE and HEAD to HEAD (default HEAD^1: in a pull_request

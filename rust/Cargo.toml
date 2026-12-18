@@ -60,3 +60,13 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("asm"))'] 
 # unoptimized, that takes minutes. Optimized, with debug assertions and overflow checks kept.
 [profile.dev]
 opt-level = 3
+
+# cargo-mutants' builds (rust/.cargo/mutants.toml selects it): the crate is rebuilt for every
+# mutant, and at opt-level 1 that build is much faster than dev's 3, while the tests stay fast
+# enough. A 100-mutant sample had the same outcomes at both levels. Debug assertions and
+# overflow checks stay on, from dev. No debug info: nothing reads it, and leaving it out makes
+# each build about a fifth faster, with the same outcomes on that sample.
+[profile.mutants]
+inherits = "dev"
+opt-level = 1
+debug = 0

@@ -90,7 +90,14 @@ jobs:
     timeout-minutes: 180
     env:
       CARGO_TERM_COLOR: always
-      CARGO_INCREMENTAL: "0"
+      # Incremental: each mutant's build reuses the previous one's. No cache here, so the
+      # incremental data costs nothing.
+      CARGO_INCREMENTAL: "1"
+      # Two mutants at a time (cargo-mutants' --jobs; its config file has no key for it): the
+      # runner has 2 vCPUs, and one mutant's build and tests don't keep both busy. Not in
+      # ci.yml's PR job, where --copy-target would copy the target once per worker. Each worker
+      # builds in its own copy of rust/: no CARGO_TARGET_DIR, which would mix their builds.
+      CARGO_MUTANTS_JOBS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

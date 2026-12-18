@@ -10,6 +10,10 @@ additional_cargo_args = ["--lib"]
 # The optional starknet-types-core feature, whose code (src/starknet_types.rs) is compiled
 # only with it: without it, its mutants would build and pass unchanged.
 features = ["starknet-types-core"]
+# The `mutants` profile of rust/Cargo.toml: dev at opt-level 1 without debug info, since every
+# mutant rebuilds the crate. CI's PR job builds its unmutated target (which it copies) with
+# `--profile mutants`.
+profile = "mutants"
 
 exclude_re = [
     # Arm's data-independent timing: what these functions do is under

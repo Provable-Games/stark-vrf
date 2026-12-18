@@ -329,6 +329,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
+      # rust-cache saves rust/target: no incremental data in it.
       CARGO_INCREMENTAL: "0"
       # Copy rust/target, built below, into cargo-mutants' build directory.
       MUTANTS_ARGS: --copy-target=true
@@ -355,7 +356,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: v1-mutants
+          prefix-key: v2-mutants
           workspaces: rust -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -364,12 +365,12 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
 
-      # The unmutated test build, in rust/target: rust-cache keeps it (saved from main), and
-      # cargo-mutants copies it (--copy-target) rather than build every dependency again. With
-      # the features that rust/.cargo/mutants.toml enables.
+      # The unmutated test build, in rust/target/mutants: rust-cache keeps it (saved from main),
+      # and cargo-mutants copies it (--copy-target) rather than build every dependency again.
+      # With the profile and the features that rust/.cargo/mutants.toml selects.
       - name: The unmutated build
         working-directory: rust
-        run: cargo test --locked --lib --no-run --features starknet-types-core
+        run: cargo test --locked --lib --no-run --features starknet-types-core --profile mutants
       # The change: in a pull_request run, HEAD^1 (the base). A push to main can bring several
       # commits, so there the diff starts at the push's previous head (`before`), which the
       # full checkout of a push has. Without a usable `before` (a new branch, or one that isn't
