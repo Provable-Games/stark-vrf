@@ -283,12 +283,12 @@ impl<M: Modulus> Mont<M> {
     }
 
     #[inline]
-    pub(crate) fn mul(&self, o: &Self) -> Self {
+    pub(crate) const fn mul(&self, o: &Self) -> Self {
         Self(mont_mul::<M>(&self.0, &o.0), PhantomData)
     }
 
     #[inline]
-    pub(crate) fn square(&self) -> Self {
+    pub(crate) const fn square(&self) -> Self {
         self.mul(self)
     }
 
@@ -296,9 +296,11 @@ impl<M: Modulus> Mont<M> {
     /// multiply over all 256 bits, branching on the exponent's bits only. Never inlined, so
     /// that the assembly check can tell these branches, on a public value, from any other.
     #[inline(never)]
-    pub(crate) fn pow_public(&self, e: &[u64; 4]) -> Self {
+    pub(crate) const fn pow_public(&self, e: &[u64; 4]) -> Self {
         let mut acc = Self::ONE;
-        for i in (0..256).rev() {
+        let mut i = 256;
+        while i != 0 {
+            i -= 1;
             acc = acc.square();
             if (e[i / 64] >> (i % 64)) & 1 == 1 {
                 acc = acc.mul(self);
@@ -436,11 +438,12 @@ impl Fp {
         const C1: usize = 192;
         const C2: u64 = (1 << 59) + 17;
         const C3: u64 = C2 / 2; // (c2 - 1) / 2, as c2 is odd
-                                // c4 = 2^c1 - 1; c5 = 2^(c1 - 1); c6 = Z^c2; c7 = Z^((c2 + 1) / 2)
-        const C4: [u64; 4] = [!0, !0, !0, 0];
-        let c6 = SWU_Z.pow_public(&[C2, 0, 0, 0]);
-        let c7 = SWU_Z.pow_public(&[C2.div_ceil(2), 0, 0, 0]);
-        let mut tv1 = c6;
+        const C4: [u64; 4] = [!0, !0, !0, 0]; // 2^c1 - 1
+
+        // Both powers depend only on the suite parameters. Evaluate them at compile time.
+        const C6: Fp = SWU_Z.pow_public(&[C2, 0, 0, 0]);
+        const C7: Fp = SWU_Z.pow_public(&[C2.div_ceil(2), 0, 0, 0]);
+        let mut tv1 = C6;
         let mut tv2 = v.pow_public(&C4);
         let mut tv3 = tv2.square().mul(v);
         let mut tv5 = u.mul(&tv3).pow_public(&[C3, 0, 0, 0]).mul(&tv2);
@@ -449,7 +452,7 @@ impl Fp {
         let mut tv4 = tv3.mul(&tv2);
         tv5 = tv4.pow2k(C1 - 1);
         let is_qr = tv5.eq_mask(&Fp::ONE);
-        tv2 = tv3.mul(&c7);
+        tv2 = tv3.mul(&C7);
         tv5 = tv4.mul(&tv1);
         tv3 = Fp::select(is_qr, &tv3, &tv2);
         tv4 = Fp::select(is_qr, &tv4, &tv5);

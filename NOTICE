@@ -97,6 +97,8 @@ The suite, and release 0.1.0:
   starknet-crypto only as the tests' oracles; tests against the vectors, a differential corpus
   (rust/src/differential.rs) and mutation testing (rust/.cargo/mutants.toml); the constant-time
   checks in rust/ct-tests/; version 0.1.0.
+  The optional starknet-types-core feature converts public felts. On supported Arm
+  processors, enable_dit enables data-independent timing for the calling thread.
 - Poseidon's round constants: tools/poseidon_constants.py derives the 107 optimized round
   constants in rust/src/ct/poseidon.rs from the permutation's round keys, `K[r][j] =
   SHA-256("Hades" || decimal(3r + j)) mod p` (docs/SPEC.md, section 3.1), and prints that

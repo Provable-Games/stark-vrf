@@ -9,14 +9,17 @@
 #                                 run, HEAD is the PR merged into its base, so HEAD^1 is the base;
 #                                 in a push run, CI passes the push's previous head)
 #        mutants.sh full          every mutant
-# MUTANTS_ARGS: more arguments for cargo-mutants (CI copies its cached rust/target with
-# `--copy-target=true`). The report goes to target/mutants/mutants.out. Exit status:
+# MUTANTS_ARGS: more arguments for cargo-mutants, such as --shard 0/8.
+# The report goes to target/mutants/mutants.out. Exit status:
 # cargo-mutants' (0 if every mutant was caught or unviable, 2 if one was missed, 3 on a
 # timeout, 4 if the unmutated tests fail).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root/rust"
-# Outside rust/, which cargo-mutants copies (with rust/target, under --copy-target).
+# Cargo can configure these independently. Both must be relative to each worker's
+# copy of rust/ or one worker can run a test binary compiled by another.
+export CARGO_TARGET_DIR=target CARGO_BUILD_BUILD_DIR=target
+# Keep reports outside the tree copied by cargo-mutants.
 out="$root/target/mutants"
 mkdir -p "$out"
 # The vector tests read vectors/ecvrf-v1.json through rust/vectors/, a symlink out of rust/,

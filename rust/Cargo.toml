@@ -4,15 +4,14 @@ version = "0.1.0"
 edition = "2021"
 description = "ECVRF prover and verifier on the Stark curve with Poseidon, for the stark_vrf Cairo verifier on Starknet"
 license = "MIT"
+readme = "README.md"
 repository = "https://github.com/Provable-Games/stark-vrf"
 # LICENSE, NOTICE and vectors/ecvrf-v1.json (the suite's vectors, which the tests read) are
 # symlinks to the repository's: cargo packages their contents, in a checkout with symlinks
-# (README.md, "Development").
-# Left out of the package: the repository's tooling configuration, of cargo-mutants (.cargo/)
-# and of cargo-deny (deny.toml), which the published crate doesn't need (cargo-mutants' also
-# refers to the repository's vectors, outside the crate). ct-tests/, a package of its own, is
-# left out by cargo itself.
-exclude = [".cargo/", "deny.toml"]
+# (see ../README.md, "Development").
+# Keep development tooling and the repository's toolchain pin out of the published crate.
+# Cargo already excludes ct-tests/, a separate package.
+exclude = [".cargo/", "deny.toml", "rust-toolchain.toml"]
 
 # The prover and the verifier are the crate's own constant-time code (src/ct/): by default, no
 # arithmetic library in the published dependency graph.

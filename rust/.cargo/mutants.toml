@@ -11,8 +11,7 @@ additional_cargo_args = ["--lib"]
 # only with it: without it, its mutants would build and pass unchanged.
 features = ["starknet-types-core"]
 # The `mutants` profile of rust/Cargo.toml: dev at opt-level 1 without debug info, since every
-# mutant rebuilds the crate. CI's PR job builds its unmutated target (which it copies) with
-# `--profile mutants`.
+# mutant rebuilds the crate. Both CI workflows use this profile.
 profile = "mutants"
 
 exclude_re = [

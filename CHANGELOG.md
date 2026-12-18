@@ -9,8 +9,8 @@ same order, and give every input the same output or the same error.
 
 **Every proof and output changes:** 0.1.0's are unrelated to upstream's, and coincide with them
 only with negligible probability, so upgrade the prover and the verifier together, and tag
-stored outputs with the version that made them. A key keeps its public key. An external review of the suite is pending: a
-change to the construction after it would be a new suite version, with new outputs.
+stored outputs with the version that made them. A key keeps its public key. A change to the
+construction would require a new suite version with new outputs.
 
 ### The suite
 

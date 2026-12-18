@@ -1,6 +1,6 @@
 name: google review
 
-# Labels new pull requests from organization members for the Provable-Games
+# Labels ready pull requests from organization members for the Provable-Games
 # Google (Gemini) review service, which reviews pull requests carrying the
 # `google-review` label. pull_request_target runs this file from the default
 # branch (main) with no checkout of the pull request's code. The job's token has
@@ -14,7 +14,7 @@ name: google review
 # once it is on main.
 on:
   pull_request_target:
-    types: [opened]
+    types: [opened, reopened, ready_for_review]
     branches: [main]
 
 permissions:
@@ -23,10 +23,15 @@ permissions:
 jobs:
   label:
     if: >-
+      github.event.pull_request.state == 'open' &&
       github.repository_owner == 'Provable-Games' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.pull_request.author_association == 'MEMBER' ||
-       github.event.pull_request.author_association == 'OWNER')
+       github.event.pull_request.author_association == 'OWNER') &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-slim
+    timeout-minutes: 5
     steps:
       - name: Add google review label
         env:

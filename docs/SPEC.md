@@ -1,6 +1,6 @@
 # ECVRF-STARK-POSEIDON-SSWU-V1: suite specification
 
-**Status:** the normative definition of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`, which stark-vrf 0.1.0 implements: its Rust prover and verifier reproduce every value of the vectors of section 18, and its Cairo verifier every value it computes (the secret key, the nonce and the prover-only function vectors are beyond a verifier). The unversioned construction is not this suite. An external review of the suite is pending: a change to the construction after it would be a new suite version (section 4, rule 3).
+**Status:** the normative definition of the suite `ECVRF-STARK-POSEIDON-SSWU-V1`, which stark-vrf 0.1.0 implements: its Rust prover and verifier reproduce every value of the vectors of section 18, and its Cairo verifier every value it computes (the secret key, the nonce and the prover-only function vectors are beyond a verifier). The unversioned construction is not this suite. A change to the construction would require a new suite version (section 4, rule 3).
 
 - **What it is:** the cryptographic definition of stark-vrf 0.1.0: its Rust prover and verifier and its Cairo verifier.
 - **Audience:** reviewers who know RFC 9381 (ECVRF) and RFC 9380 (hashing to curves). It is self-contained: an implementer should need only this text, the two RFCs, and the definition of Starknet's Poseidon in section 3.
@@ -273,6 +273,8 @@ So the hint is advice that saves the verifier a square root. It never changes `H
 
 **Key generation:** `x` is uniform in `[1, n)`. For example, take 64 uniform bytes as a big-endian integer, reduce it mod `n`, and reject 0; the bias is below `2^-260`. Then `Y = x * G`.
 
+**Key separation.** Use a dedicated secret key for this VRF suite. Never reuse it for Starknet ECDSA or any other protocol. Section 4 separates hashes within the suite and makes no guarantee about other protocols.
+
 **Key validation** (by the verifier, on every call): `Y` must be a valid point (section 5).
 - This is RFC 9381's `ECVRF_validate_key` (section 5.4.5) with cofactor 1: the identity can't be encoded, and every other point is valid.
 - So the verifier always runs with `validate_key = TRUE`.
@@ -348,7 +350,7 @@ ECVRF_prove(x, alpha):                         # Y = x * G, computed once with t
   11. return (pi, beta)
 ```
 
-**Step 10 is required in this library** (RECOMMENDED for other implementations). It is the countermeasure to fault attacks on deterministic nonces; see section 16.5.
+**Step 10 is required in this library** (RECOMMENDED for other implementations). It checks proof validity and output consistency. Section 16.5 describes its limits under faults.
 
 **Implementation requirements** (section 16.6):
 - **Constant time:** prove runs in time independent of `x` and `k`, and of `alpha`'s value (not its length).
@@ -522,9 +524,11 @@ pub fn enable_dit() -> bool                                                 // P
 
 | Property | Holds because | Level |
 | --- | --- | --- |
-| Full uniqueness | `E` and `G` are fixed by the suite, cofactor 1, and DLEQ soundness. The RFC's level is `8 * min(qLen, cLen)`; here the challenge is a full felt, so the soundness error is about `1/n` per hash query, and the level is not bounded by the group's discrete logarithm | about 250 bits, less the log of the number of hash queries |
+| Full uniqueness | `E` and `G` are fixed by the suite, cofactor 1, and DLEQ soundness. The RFC's level is `8 * min(qLen, cLen)`; here the challenge is a full felt, so the soundness error is about `1/n` per hash query, and the level is not bounded by the group's discrete logarithm | In the random-oracle model only, about 250 bits less the base-2 logarithm of the number of hash queries |
 | Full collision resistance | Keys are always validated (section 7) | about 125 bits |
 | Pseudorandomness | Decisional Diffie-Hellman in the Stark group, with `Hash` and `encode_to_curve` as random oracles, for a key generated as section 7 says | about 125 bits for selective pseudorandomness; for full pseudorandomness, less the log of the number of proofs made with the key |
+
+**Scope of the uniqueness estimate.** The first row models the entire hash as a random oracle. The Poseidon sponge has capacity one felt (about 251 bits). Even with an ideal permutation, the generic sponge indifferentiability bound becomes uninformative at about `2^125.5` permutation queries. It therefore cannot justify a 250-bit guarantee for this instantiation. That bound alone gives no concrete forgery.
 
 **Pseudorandomness needs a well-generated key.** A key chosen otherwise, such as `x = 1` (for which `Gamma = H`), may give none (RFC 9381, "Security Considerations", pseudorandomness under malicious key generation; section 7.1.2 in draft-15). The reduction for full pseudorandomness is looser than for selective pseudorandomness, as in RFC 9381 ("Security Considerations", selective vs. full pseudorandomness; section 7.3 in draft-15).
 
@@ -538,7 +542,7 @@ As RFC 9381 notes: anyone with `Y` and a proof can test guesses of `alpha`. For 
 
 **The risk:** with a deterministic nonce, an input proved twice uses the same `k` both times. If a fault changes the challenge of one of the two proofs (for example by corrupting `H`, Gamma, `U` or `V` before they are hashed), and each released `s` is `k + c * x` for its own `c`, then the two proofs give `x = (s_1 - s_2) / (c_1 - c_2) mod n`. A fault in `s` alone leaves `c` unchanged, so this equation doesn't apply (its denominator is 0). Such a fault can still leak information about `x` in other ways, for example a fault in `x` while `c * x` is computed.
 
-**The countermeasure:** step 10 of section 11 verifies every proof before it is released.
+**What the self-check covers.** Step 10 of section 11 rejects a proof that fails verification or yields a different beta. This catches many inconsistent computations. The verifier has no access to the secret key and cannot check the nonce derivation. A fault that consistently changes an in-range nonce can leave a valid proof and may compromise the key. Implementations exposed to physical faults need additional protections. Independent checks of the nonce computation can help detect transient faults, but repeated computations can share a fault.
 
 ### 16.6 Side channels (requirements on the prover)
 
@@ -758,7 +762,7 @@ The map alone (`map_to_curve_checked`), at its exceptional input `u = 0`, costs 
 
 ## 21. Open points for review
 
-These choices are part of the suite as defined above. They are listed for the pending external review; a change to any of them would be a new suite version (section 4, rule 3).
+These choices are part of the suite as defined above. Changing any of them would require a new suite version (section 4, rule 3).
 
 1. **The nonce is derived from `x` directly**, as RFC 6979 derives it (feeding `x` into its HMAC-DRBG's initialization), not from a prefix hashed from a seed (RFC 8032's). Is that acceptable for a Poseidon sponge with `x` absorbed in the first block?
 2. **The challenge is the full felt,** compared as a felt and used as an integer (in effect `c mod n`), instead of being truncated to 128 bits.

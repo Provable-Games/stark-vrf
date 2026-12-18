@@ -25,7 +25,8 @@ name: CI
 #   reviewed budgets, and dudect's timed windows hold what they time
 #   (.github/scripts/ct-asm-check.sh), on x86_64 (also cross-compiled for aarch64) and on an Arm
 #   runner, which also runs the crate's tests on aarch64 hardware (without FEAT_DIT, so far);
-# - `mutants`: cargo-mutants on the lines of rust/ the change touches
+# - `mutants-plan` selects the base and shard count for `mutants`, which runs
+#   cargo-mutants on the lines of rust/ the change touches
 #   (.github/scripts/mutants.sh diff).
 # Longer checks run weekly and on demand in their own workflows, outside `ci-ok`: weekly.yml
 # (dudect, every cargo-mutants mutant, the differential corpus for a fresh seed) and
@@ -318,21 +319,59 @@ jobs:
           cargo test --locked
           cargo test --locked --lib dit -- --nocapture
 
+  mutants-plan:
+    # For a PR, HEAD^1 is the base of the test merge. For a multi-commit push
+    # use the previous tip if available. Added lines only affect scheduling.
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull_request run needs HEAD and its parent; a push, the history back to its
+          # previous head (below): all of it, fetched by the checkout with its own token.
+          # (the string '0': a number 0 is falsy in an expression, and `&& 0 || 2` would give 2)
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+
+      - id: plan
+        shell: bash
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base=HEAD^1
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            if git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
+              base=$BEFORE
+            else
+              echo "::warning::the push's previous head $BEFORE is not an ancestor of HEAD; testing HEAD^1..HEAD"
+            fi
+          fi
+          base=$(git rev-parse "$base")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          added=$(git diff --numstat "$base...HEAD" -- rust/src/ | awk '{n += $1} END {print n+0}')
+          if (( added >= 500 )); then
+            echo 'shards=[0,1,2,3,4,5,6,7]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'shards=[0]' >> "$GITHUB_OUTPUT"
+          fi
+
   mutants:
-    # cargo-mutants on the lines of rust/ that the change touches (.github/scripts/mutants.sh
-    # diff), under rust/.cargo/mutants.toml: every mutant must be caught. In a pull_request run,
-    # HEAD is the PR merged into its base and HEAD^1 the base (hence the depth of 2; a push to
-    # main checks out the whole history, for its previous head, below); a change
-    # with no mutant (none in rust/src/) ends in seconds. A few minutes for a typical change;
-    # weekly.yml runs every mutant.
+    needs: mutants-plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutants-plan.outputs.shards) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
-      # rust-cache saves rust/target: no incremental data in it.
-      CARGO_INCREMENTAL: "0"
-      # Copy rust/target, built below, into cargo-mutants' build directory.
-      MUTANTS_ARGS: --copy-target=true
+      # As in weekly.yml, reuse each worker's incremental build across mutations.
+      CARGO_INCREMENTAL: "1"
+      CARGO_MUTANTS_JOBS: "2"
+      MUTANTS_ARGS: --sharding round-robin --shard ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -354,46 +393,20 @@ jobs:
           rustup toolchain install
           rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v2-mutants
-          workspaces: rust -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
       # The release binary, its SHA-256 checked by install-action.
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-mutants@27.1.0
 
-      # The unmutated test build, in rust/target/mutants: rust-cache keeps it (saved from main),
-      # and cargo-mutants copies it (--copy-target) rather than build every dependency again.
-      # With the profile and the features that rust/.cargo/mutants.toml selects.
-      - name: The unmutated build
-        working-directory: rust
-        run: cargo test --locked --lib --no-run --features starknet-types-core --profile mutants
-      # The change: in a pull_request run, HEAD^1 (the base). A push to main can bring several
-      # commits, so there the diff starts at the push's previous head (`before`), which the
-      # full checkout of a push has. Without a usable `before` (a new branch, or one that isn't
-      # an ancestor), HEAD^1.
       - name: cargo-mutants on the change
         env:
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: |
-          base=HEAD^1
-          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            if git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
-              base=$BEFORE
-            else
-              echo "::warning::the push's previous head $BEFORE is not an ancestor of HEAD; testing HEAD^1..HEAD"
-            fi
-          fi
-          echo "cargo-mutants on the lines of rust/ changed since $base"
-          bash .github/scripts/mutants.sh diff "$base"
+          BASE: ${{ needs.mutants-plan.outputs.base }}
+        run: bash .github/scripts/mutants.sh diff "$BASE"
       - name: cargo-mutants' report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants-diff
+          name: mutants-diff-${{ matrix.shard }}
           path: target/mutants/mutants.out
           retention-days: 14
 
@@ -402,7 +415,7 @@ jobs:
     # if every one of them succeeded: a failed, cancelled or skipped job fails it.
     name: ci-ok
     if: always()
-    needs: [cairo, floor, rust, deny, reference, ct-asm, mutants]
+    needs: [cairo, floor, rust, deny, reference, ct-asm, mutants-plan, mutants]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

@@ -17,9 +17,18 @@ It contains two parts:
 Both are version 0.1.0, this repository's first release. They run the same checks in the same
 order, so they give every input the same result: the same output, or the same error. Their
 proofs and outputs are unrelated to upstream's, and coincide with them only with negligible
-probability (see [Compatibility](#compatibility)). An external review of the
-suite is pending: a change to the construction after it would be a new suite version, with new
-outputs.
+probability (see [Compatibility](#compatibility)).
+
+## Security and Audits
+
+**Stark VRF is experimental. It has not been professionally audited, and no audit is planned.**
+
+The implementation includes extensive correctness and side-channel testing, including
+cross-language test vectors, assembly checks and timing tests. The Rust prover’s constant-time
+behavior depends on the [compiler and hardware assumptions](#side-channels-rust-prover).
+
+Use Stark VRF at your own risk. The [MIT License](LICENSE) provides the software as is,
+without warranty.
 
 ## Changes from upstream
 
@@ -63,10 +72,8 @@ output changes (see [Compatibility](#compatibility)).
   Rust, Cairo and the reference must agree; mutation testing of the Rust crate and of the
   Cairo verifier; an assembly check of the constant-time code; dudect timing tests (see
   [Development](#development)).
-* **Gas:** Cairo's `verify` costs 3,442 to 10,582 less than the unversioned verifier's as
-  optimized below (alpha of 1 to 6 felts),
-  and `hash_to_curve` 5,290 less (3 felts), though it now checks the key first (see
-  [Gas](#gas)).
+* Cairo verification used **48.3% less estimated gas than upstream** across the 16
+  [benchmark cases](#gas).
 
 ### Before the suite
 
@@ -86,9 +93,6 @@ Fixes, hardening and maintenance of the unversioned construction:
   the encoding was many-to-one. It now hashes their integer values.
 * **Cross-implementation test vectors** (`vectors/ecvrf.json`), checked by the Rust and Cairo
   test suites and by CI.
-* **A cheaper Cairo `verify`**: 38% to 46% less L2 gas than upstream's, through a contract call,
-  with the same results, errors and panics as
-  upstream, checked against a test-only copy of the upstream verifier.
 * **`try_verify` in Cairo**, which returned an error where `verify` panicked (removed with the
   suite, whose `verify` doesn't panic).
 * **The Rust prover's secret handling**: a fixed-sequence ladder for scalar multiplications
@@ -162,6 +166,9 @@ fn main() -> Result<(), stark_vrf::Error> {
   * `SecretKey::generate(rng)` draws a new key. `rng` must be cryptographically secure.
   * `SecretKey::from_bytes_be(&bytes, rng)` takes 32 big-endian bytes, and returns
     `InvalidSecretKey` unless they are an integer in `[1, n)`.
+    For a persistent key, provision a uniformly sampled scalar in that range through your
+    key manager, load it with this constructor, and wipe the input buffer after use.
+    `generate` has no key export API.
   * `public_key()` returns `Y`.
   * `prove(&alpha, rng)` returns the proof and its output, beta, after checking that the
     proof verifies (`SelfCheckFailed` otherwise, which only a fault causes). With probability
@@ -309,6 +316,8 @@ the application expects: keep it, and compare it, as the example's comment says.
 
 The analysis is in `docs/SPEC.md`, sections 13 and 16. In short:
 
+* **Use a dedicated VRF key.** Never reuse a Starknet ECDSA signing key or a key from
+  another protocol. The suite's domain separators only separate its own hashes.
 * **Proofs are canonical, except to the key holder.** The verifier accepts only `s < n` and
   the canonical hint, and checks gamma, both points and the challenge, so no one without the
   key can turn a valid proof into another valid one (section 13). The key holder can make any
@@ -344,9 +353,10 @@ The analysis is in `docs/SPEC.md`, sections 13 and 16. In short:
   `encode_to_curve`, which is not uniform on the curve, as in RFC 9381's
   `ECVRF-P256-SHA256-SSWU`). The hint can't change H: it only chooses between two roots, and
   only the canonical one is accepted (section 6.3).
-* **Faults:** `prove` verifies every proof before it returns it (`SelfCheckFailed`), since a
-  fault in the challenge of a proof whose input was also proved correctly would reveal the key
-  (section 16.5).
+* **Fault detection is partial.** `prove` checks the proof and beta before releasing them.
+  Verification cannot check how the prover derived the nonce. A fault that changes the
+  nonce consistently can produce a valid proof and put the secret key at risk. If physical
+  faults are in scope, use additional protections (section 16.5).
 * **The Stark curve only:** the suite relies on its cofactor of 1 (H and gamma are never
   multiplied by a cofactor), and the crate is no longer generic over curves.
 
@@ -404,13 +414,11 @@ How it is checked:
   (by key and by alpha) and the map. For those classes, |t| above 4.5 warns and above 10
   fails; A/A runs show the noise floor and are informational, and arkworks' variable-time code
   is the positive control, which must exceed 10.
-  A weekly run in December 2026, at `CT_SCALE=1` on CI's runners (`ubuntu-24.04` and
-  `ubuntu-24.04-arm`), of this release's prover, its wiping included: max |t| over the
-  constant-time classes 2.29 on x86_64 and 2.80 on aarch64, at most 1.51 and 1.58 over the
-  A/A runs, and 591 to 4,396 and 1,098 to 5,206 for the controls. On aarch64 its timer is the
-  virtual counter (1 GHz on CI's Arm runner) instead of the cycle counter.
+  See the [Weekly runs](https://github.com/Provable-Games/stark-vrf/actions/workflows/weekly.yml)
+  for the commit, runner, sample scale and results of each measurement. The Arm timer
+  uses the virtual counter.
 * **Tests:** `compile_fail` doctests (the key can't be cloned, copied or printed), wiping on
-  drop, the allocation count, a self-check that catches injected faults, and outputs that
+  drop, the allocation count, the specific fault cases in `rust/src/tests.rs`, and outputs that
   don't depend on the RNG.
 
 What remains:
@@ -426,8 +434,8 @@ What remains:
   checks. The check reads branches, calls, integer division and the DIT switches, not memory
   addresses (the code indexes no memory by a secret) or the timing of other instructions, and
   not the code of `memcpy`, which comes from the C library.
-* **Timing on hardware is unverified** beyond dudect's weekly runs on CI's shared runners
-  (above). dudect is statistical, and noisy machines can hide a small leak.
+* **Timing depends on the hardware and build.** A noisy shared runner can hide small
+  differences. Run the timing tests on the hardware and build you plan to deploy.
 * **DIT on aarch64:** Arm guarantees that data-processing instructions' timing doesn't depend
   on their data only with PSTATE.DIT set, on CPUs with FEAT_DIT. The crate sets it only during
   key construction and `prove`; `enable_dit()` sets it for the whole calling thread, for a
@@ -495,28 +503,35 @@ construction's vectors, `vectors/ecvrf.json`, are in this repository's history b
 
 ## Gas
 
-The Cairo verifier's gas per call, from the gas tests (`src/test_suite/test_gas.cairo`): each
-test's estimate in `.gas-snapshot` minus that of `gas_setup`, which only builds the inputs.
-Each `verify` test calls it on a new `ECVRFImpl::new(pk)` and checks the result. These are
-cairo-test's estimates with Scarb 2.22.0, not L2 gas through a contract call, and they differ
-between compiler versions. The "Before" column is the unversioned verifier, measured in the same tests
-(`docs/SPEC.md`, section 19).
+V1 used **48.3% less estimated gas** than [upstream at `f0a6d10`](https://github.com/dojoengine/stark-vrf/tree/f0a6d102c680ce02c482299b23ca710e8d54f2f6)
+across 16 successful verifications. The percentage compares total gas for the same set of
+messages. Savings ranged from 42.8% to 51.2% depending on message length.
 
-| Call | Before | 0.1.0 | Change |
-| --- | ---: | ---: | ---: |
-| `verify`, alpha of 1 felt | 63,743 | 60,301 | −3,442 (−5.4%) |
-| `verify`, alpha of 3 felts | 71,624 | 64,762 | −6,862 (−9.6%) |
-| `verify`, alpha of 6 felts | 83,175 | 72,593 | −10,582 (−12.7%) |
-| `hash_to_curve`, alpha of 3 felts | 31,374 | 26,084 | −5,290 (−16.9%) |
+| Message length | Cases | Upstream gas per call | V1 gas per call | Savings |
+| --- | ---: | ---: | ---: | ---: |
+| 0 felts | 1 | 119,052 | 59,210 | 50.3% |
+| 1 felt | 2 | 123,483 | 60,301 | 51.2% |
+| 2 felts | 2 | 125,653 | 63,671 | 49.3% |
+| 3 felts | 4 | 130,084 | 64,762 | 50.2% |
+| 6 felts | 4 | 138,855 | 72,593 | 47.7% |
+| 7 felts | 1 | 143,286 | 73,684 | 48.6% |
+| 16 felts | 1 | 171,860 | 94,898 | 44.8% |
+| 31 felts | 1 | 222,498 | 127,216 | 42.8% |
 
-`verify` saves 2,482 on its hashes, the hint's sign rule, the errors and the generator (held
-as a `NonZeroEcPoint`, no longer converted on each call), and spends 1,610 on the new `s < n`
-check. Both calls save 2,570, 5,990 or 9,710 (alpha of 1, 3 or 6 felts) by hashing u two
-felts per permutation, as `poseidon_hash_span` frames them, instead of one felt per update;
-`hash_to_curve` spends 700 on checking the key. These parts were measured on variants of the
-verifier, which the repository doesn't keep (section 19).
+Both verifiers ran under Scarb and Cairo 2.22.0 with the same public keys and messages from
+[the 16 test vectors](https://github.com/Provable-Games/stark-vrf/blob/b21946c8c3acf0c40d47a52ac273e61ac74ffb7f/vectors/ecvrf.json).
+Each protocol requires its own proof and expected output. The V1 Python reference generated
+the matching V1 cases.
 
-Each rejection costs, for alpha of 3 felts, in the order of the checks:
+Each `cairo-test` estimate includes constructing the verifier, calling `verify` and checking
+the result, with input setup subtracted. These figures measure verifier work only. Actual
+Starknet transaction fees also depend on contract overhead and network pricing.
+
+### V1 verification paths
+
+The committed `.gas-snapshot` tracks V1 with the same setup subtraction. For a three-felt
+message, `hash_to_curve` costs 26,084 gas. The following estimates show the cost of
+`verify` up to each exit.
 
 | `verify` returns | Gas |
 | --- | ---: |
@@ -574,6 +589,7 @@ python3 -I tools/poseidon_constants.py --check     # the Rust Poseidon's round c
 # Constant time, at the repository root: the release assembly (x86_64, and aarch64 cross-
 # compiled or native), the lints of rust/ct-tests, and dudect's self-test (no timing)
 bash .github/scripts/ct-asm-check.sh
+(cd rust && rustup target add aarch64-unknown-linux-gnu)  # once for cross-compilation
 bash .github/scripts/ct-asm-check.sh aarch64-unknown-linux-gnu
 (cd rust/ct-tests && cargo fmt --all --check && cargo clippy --all-targets --locked -- -D warnings)
 (cd rust/ct-tests && cargo run --locked --release --bin dudect -- --self-test)
@@ -615,9 +631,11 @@ new advisory against an unchanged `rust/Cargo.lock` shows up) and on demand. Git
 `GITHUB_TOKEN`. Every run runs all its jobs: `cairo`, `floor` (Scarb 2.12.2: build and test),
 `rust`, `deny`, `reference`, `ct-asm` (on x86_64 and on an Arm runner, which also runs the
 Rust tests on aarch64; its CPU has no FEAT_DIT, so the DIT test runs only its path for a CPU
-without it) and `mutants`, as above, and `ci-ok`, which passes only if all of them
-succeeded. `main`'s ruleset should require `ci-ok` and require branches to be up to date before
-merging, since a PR's run isn't repeated when another PR merges into `main`.
+without it), `mutants-plan` and `mutants`. The mutation plan uses eight round-robin shards
+for changes adding at least 500 lines under `rust/src/` and one otherwise. Each shard runs
+two workers with incremental builds. The diff and exclusion rules stay the same at either
+size. `ci-ok` requires every job and every shard to succeed. The ruleset for `main` should
+require `ci-ok` and an up-to-date branch because merging another PR does not rerun this one.
 
 **Weekly checks**, also on demand (Actions, "Run workflow"), outside the `ci-ok` of pull
 requests and pushes, each a script that runs the same way locally:
@@ -630,13 +648,12 @@ requests and pushes, each a script that runs the same way locally:
   and a test with no crop that isn't equal (undefined, in every kind), or a control that
   doesn't show, fails; but classes each constant at a different value give an infinite |t|,
   a leak, which takes precedence over undefined; the table is in the run's summary), every
-  cargo-mutants mutant (`mutants.sh full`, built with rust/Cargo.toml's `mutants` profile,
-  dev at opt-level 1 without debug info; the job adds incremental builds and two mutants at a
-  time, which run the same way locally as `CARGO_TARGET_DIR=target CARGO_INCREMENTAL=1
-  CARGO_MUTANTS_JOBS=2 bash .github/scripts/mutants.sh full`: the relative target directory
-  puts each one's build in its own copy of rust/, where a shared one would mix their builds),
-  and the differential corpus for a fresh random seed (`differential-fresh.sh [SEED]`, which
-  prints the seed).
+  Rust mutation (`mutants.sh full` uses the `mutants` profile in `rust/Cargo.toml`,
+  dev at opt-level 1 without debug info). To reproduce the weekly run locally, use
+  `CARGO_INCREMENTAL=1 CARGO_MUTANTS_JOBS=2 bash .github/scripts/mutants.sh full`.
+  The script sets both Cargo's target and build directories relative to each worker's
+  copy of `rust/`. The workflow also checks the differential corpus with a fresh random
+  seed (`differential-fresh.sh [SEED]`, which prints the seed).
 * `.github/workflows/cairo-mutations.yml`: `python3 -I tools/cairo-mutations/run.py`, each
   curated mutation of the Cairo verifier must fail `scarb test`; also on the PRs that change
   the Cairo package or the runner, when they are opened or pushed to, and, in
@@ -647,11 +664,19 @@ requests and pushes, each a script that runs the same way locally:
   `python3 -I tools/reference/check.py --full` and
   `bash .github/scripts/cargo-test-ignored.sh vectors::digest_of_10000_proofs --release`.
 
-**Reviews:** `.github/workflows/pr-review.yml` runs the AI review of pull requests that aren't
-drafts, from a branch of this repository (not a fork), whose author GitHub reports as a
-`MEMBER` or `OWNER` of Provable Games, with the prompts in `.github/prompts/`, and
-`.github/workflows/google-review.yml` labels their pull requests to `main` for the Gemini
-review. Neither is part of `ci-ok`.
+**Automated reviews.** Eligible pull requests come from a branch in this repository,
+are ready for review, and have an author GitHub reports as a `MEMBER` or `OWNER` of
+Provable Games. Dependabot PRs are excluded.
+
+* `google-review.yml` adds the `google-review` label for Gemini on eligible PRs to `main`
+  when opened, reopened or marked ready. It runs from the default branch.
+* `pr-review.yml` routes changes using `.github/review-agents.json` and the V1 prompts in
+  `.github/prompts/`. The pinned organization workflow currently skips Claude and Codex
+  because this repository is itself a fork. A successful routing step alone gives no
+  review verdict. The shared workflow needs to compare head and base repository IDs
+  before this repository can pin the fix.
+
+Neither review workflow contributes to `ci-ok`.
 
 **Dependabot** (`.github/dependabot.yml`) proposes updates weekly, as one grouped pull request
 for the GitHub Actions, one for the crate's Cargo dependencies and one for `rust/ct-tests`'s,
@@ -660,11 +685,15 @@ oracle, in both crates, so such a bump changes the oracle code in both, and is m
 both at once. The `starknet-types-core` feature converts to the felt of starknet-rs, which uses
 0.2: a major version is another type, so that bump follows starknet-rs, by hand.
 
-**Before publishing a package**, check its contents. `rust/LICENSE`, `rust/NOTICE` and
+**Before publishing a package**, review the license basis in NOTICE. Upstream's MIT
+declaration is in the Cairo manifest. Confirm its scope for the Rust crate.
+
+Check both archives. `rust/LICENSE`, `rust/NOTICE` and
 `rust/vectors/ecvrf-v1.json` are symlinks to the root files, which cargo packages as their full
 contents only in a checkout where git created the symlinks (not with `core.symlinks=false`):
 check them in the `.crate` that `cargo package --locked` writes, and run `cargo test --locked`
-in it. The crate's package leaves out `.cargo/` and `deny.toml` (`exclude` in
-`rust/Cargo.toml`), and `rust/ct-tests/`, a package of its own. The Cairo package leaves out
+in it. Check that the crate includes its README and excludes `.cargo/`, `deny.toml`,
+`rust-toolchain.toml` and the separate `ct-tests/` package. Unpacking the crate should
+leave the consumer's toolchain selection intact. The Cairo package leaves out
 `rust/` and `tools/` (`.scarbignore`), and adds NOTICE and CHANGELOG.md through `include` in
 `Scarb.toml`: check that the archive from `scarb package` has NOTICE beside LICENSE.

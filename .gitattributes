@@ -1,3 +1,5 @@
-# Generated, and compared byte for byte by the freshness test: LF on every platform.
+# Generated files compared byte for byte by freshness checks need LF on every platform.
+vectors/ecvrf-v1.json text eol=lf
+src/test_suite/vectors_v1.cairo text eol=lf
 tools/differential/corpus.json text eol=lf
 src/test_suite/differential.cairo text eol=lf

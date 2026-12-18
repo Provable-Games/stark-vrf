@@ -1,20 +1,19 @@
 # Rust prover review
 
-You are a senior applied-cryptography engineer reviewing the `stark-vrf` Rust crate: an ECVRF prover and verifier (RFC 9381 shape) on the Stark curve with Poseidon, built on arkworks and starknet-crypto. It makes the proofs and square-root hints that the Cairo verifier in `src/` checks on Starknet.
+Review the Rust prover and verifier for `ECVRF-STARK-POSEIDON-SSWU-V1` against `docs/SPEC.md`. Production arithmetic lives in `rust/src/ct/`. The tests use arkworks and starknet-crypto as independent oracles.
 
 ## How to review
 
 - Establish the PR's intent from its description, `README.md` and the code. Compare behavior at the merge base and head, and record each finding's Origin (Introduced, Exposed or Pre-existing) with the evidence.
 - Your diff command is scoped to your files; run the unscoped `git diff` before making PR-wide claims, and read unchanged code the change depends on.
 - Correctness and secret safety come first, then compatibility with the Cairo verifier and existing callers, then performance. Prefer the smallest coherent fix.
-- The pinned Rust toolchain is installed, but nothing is built yet, and a cold build takes a minute or two. To confirm a finding, run one target or one test in `rust/` (`cargo test --locked --test <name>`, or `cargo test --locked --lib <test>`), not the whole suite: CI runs that.
+- In `rust/`, use `cargo test --locked --lib <filter>` for targeted tests. Add `--features starknet-types-core` for the optional felt conversions. CI runs the full suite.
 - Do not make unrelated pre-existing issues merge requirements; report them only when CRITICAL, as Pre-existing and Follow-up.
 
 ## Focus areas
 
-1. **Encoding.** Field elements are hashed as their canonical integer values (never arkworks' internal Montgomery limbs), so every proof verifies in Cairo and distinct inputs never share an encoding. Conversions to the scalar field reject values at or above the curve order instead of reducing or panicking.
-2. **Cross-implementation agreement.** Proofs, hints, H and beta must equal the committed vectors and verify in the Cairo verifier: hash framing (tags, field order, trailing 0), SSWU constants and `sgn0`, and the nonce derivation.
-3. **Secrets.** The secret key, the nonce and values derived from them: no `Debug`, `Display` or serialization that can print them, no unwiped heap copies, zeroization on drop, and no secret-dependent branches or loop lengths in scalar multiplication or inversion. Claims about constant-time behavior must match what the code and its dependencies actually guarantee.
-4. **Untrusted input.** Public keys, proofs and felts from outside: validate points (on the curve, not the identity), reject a zero secret key, and return errors instead of panicking (`unwrap`, `expect`, `assert`, indexing).
-5. **API.** Changes to public types, functions and error variants are deliberate, documented and covered by tests.
-6. **Tests.** The README vector, the cross-implementation vectors, negative cases (wrong alpha, tampered proof, invalid points and keys) and property tests for any new arithmetic against arkworks' reference implementation.
+1. **Transcript and encodings.** Compare canonical felt bytes and the five-felt proof with Cairo and the V1 vectors. Check all four DSTs, field order and Poseidon padding (§§3–10). There is no trailing separator. Derive the nonce from `DST_NONCE, x, H.x, H.y` and reject values outside `[1, n)`. Compare the full challenge felt even when scalar multiplication reduces it modulo n.
+2. **Verification.** Check public key, Gamma, `s < n`, canonical hint, nonidentity U and V, then challenge. Require the same first error and beta as Cairo and the Python reference (§§12–14), including the SSWU exceptional case. Malformed proofs must return errors without panicking.
+3. **Proving.** Check that the key derives its own public key and blinding never changes a result. Before release, `prove` must verify the proof and compare beta. Verify error precedence and wiping on both failure paths. A valid proof alone cannot establish correct nonce derivation.
+4. **Secret handling.** Apply §16.6 and the rules in `rust/src/ct/mod.rs`. Preserve the fixed 384-bit blinded ladder, masked selection, secret-independent control flow and memory access, and `DitGuard` restoration. Keep populated secret holders in place, wipe named temporaries, and check for accidental copies or formatting of secrets.
+5. **Evidence.** For arithmetic changes, compare with the test oracles. Check `.github/scripts/ct-asm-check.sh` on x86_64 and AArch64 for changes to the core. Justify every branch budget against the assembly. Distinguish timing measurements from guarantees. Check that API and error changes are documented and tested.

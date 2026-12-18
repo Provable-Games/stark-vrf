@@ -10,7 +10,7 @@ concurrency:
   group: pr-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# Claude and Codex reviews run in the org's shared reusable workflow
+# Claude and Codex reviews are configured in the org's shared reusable workflow
 # (Provable-Games/.github), which owns routing, prompt assembly, CLI setup and
 # comment publication. Model and effort come from org Actions variables. This
 # repository supplies .github/review-agents.json, .github/prompts/ and the reviewers' tools
@@ -29,6 +29,7 @@ jobs:
     # their runs get only Dependabot secrets, not the review credentials, so every review job
     # would fail; CI (ci-ok) still checks them.
     if: >-
+      github.event.pull_request.state == 'open' &&
       github.repository_owner == 'Provable-Games' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.pull_request.author_association == 'MEMBER' ||
@@ -56,3 +57,16 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       CODEX_AUTH_DOT_JSON: ${{ secrets.CODEX_AUTH_DOT_JSON }}
+
+  # Remove this notice when the shared workflow compares the head and base repo IDs.
+  # A successful path-filter job alone currently makes the reusable call green.
+  review-availability:
+    needs: review
+    if: github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report skipped reviewers
+        run: |
+          echo "::warning::The pinned Provable-Games/.github workflow skips Claude and Codex because this repository is a fork. A green run only confirms path selection."
