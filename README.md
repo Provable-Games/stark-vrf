@@ -632,10 +632,11 @@ requests and pushes, each a script that runs the same way locally:
   a leak, which takes precedence over undefined; the table is in the run's summary), every
   cargo-mutants mutant (`mutants.sh full`, built with rust/Cargo.toml's `mutants` profile,
   dev at opt-level 1 without debug info; the job adds incremental builds and two mutants at a
-  time, which run the same way locally as `env -u CARGO_TARGET_DIR CARGO_INCREMENTAL=1
-  CARGO_MUTANTS_JOBS=2 bash .github/scripts/mutants.sh full`: with two at a time, a shared
-  target directory would mix their builds), and the differential corpus for a fresh random
-  seed (`differential-fresh.sh [SEED]`, which prints the seed).
+  time, which run the same way locally as `CARGO_TARGET_DIR=target CARGO_INCREMENTAL=1
+  CARGO_MUTANTS_JOBS=2 bash .github/scripts/mutants.sh full`: the relative target directory
+  puts each one's build in its own copy of rust/, where a shared one would mix their builds),
+  and the differential corpus for a fresh random seed (`differential-fresh.sh [SEED]`, which
+  prints the seed).
 * `.github/workflows/cairo-mutations.yml`: `python3 -I tools/cairo-mutations/run.py`, each
   curated mutation of the Cairo verifier must fail `scarb test`; also on the PRs that change
   the Cairo package or the runner, when they are opened or pushed to, and, in
