@@ -623,6 +623,35 @@ mod tests {
         }
     }
 
+    /// Constants parse hex digits of either case to the same limbs: each letter alone, then
+    /// every digit in one limb and across the limb boundary.
+    #[test]
+    fn hex_digits_parse_in_either_case() {
+        for (i, (lower, upper)) in "abcdef".chars().zip("ABCDEF".chars()).enumerate() {
+            let want = [10 + i as u64, 0, 0, 0];
+            assert_eq!(hex_limbs(&lower.to_string()), want, "{lower}");
+            assert_eq!(hex_limbs(&upper.to_string()), want, "{upper}");
+        }
+        assert_eq!(
+            hex_limbs("0123456789ABCDEF"),
+            [0x0123_4567_89ab_cdef, 0, 0, 0]
+        );
+        assert_eq!(
+            hex_limbs("FEDCBA9876543210"),
+            [0xfedc_ba98_7654_3210, 0, 0, 0]
+        );
+        let mixed = "aBcDeF0123456789FeDcBa9876543210";
+        let want = [0xfedc_ba98_7654_3210, 0xabcd_ef01_2345_6789, 0, 0];
+        assert_eq!(hex_limbs(mixed), want);
+        assert_eq!(hex_limbs(&mixed.to_lowercase()), want);
+        assert_eq!(hex_limbs(&mixed.to_uppercase()), want);
+        let g = "1EF15C18599971B7BECED415A40F0C7DEACFD9B0D1819E03D723D8BC943CFCA";
+        assert_eq!(
+            Fp::from_hex(g).to_bytes_be(),
+            Fp::from_hex(&g.to_lowercase()).to_bytes_be()
+        );
+    }
+
     /// A felt as a scalar: `v mod n`, flagged below `n`; and a scalar as the felt of the same
     /// integer.
     #[test]
