@@ -15,10 +15,11 @@
 # informational, never a warning. The exit status is the harness's: 1 if a constant-time class
 # has |t| > 10, a control isn't detected, or a statistic is undefined. A crop whose times are
 # all one value in both classes is an "equal crop": it is reported and gives no t, and a test
-# whose crops are all equal (or none has enough samples) is undefined
-# (rust/ct-tests/src/bin/dudect.rs explains the rules). The build is for the host's triple,
-# named (--target), so that a CARGO_BUILD_TARGET or a configured build.target doesn't move
-# the binary and its assembly away from where this reads them.
+# whose crops are all equal (or none has enough samples) is undefined, unless its classes are
+# each constant at a different value: that infinite |t| is a leak, and takes precedence over
+# undefined (rust/ct-tests/src/bin/dudect.rs explains the rules). The build is for the host's
+# triple, named (--target), so that a CARGO_BUILD_TARGET or a configured build.target doesn't
+# move the binary and its assembly away from where this reads them.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(mkdir -p "${OUT:-.}" && cd "${OUT:-.}" && pwd)

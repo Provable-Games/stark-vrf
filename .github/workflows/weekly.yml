@@ -8,7 +8,9 @@ name: Weekly
 #   |t| > 10 fails; a positive control must exceed 10 or it fails; an A/A run (the noise floor)
 #   is informational and never warns or fails on its |t|; an undefined statistic fails, in
 #   every kind. A crop whose times are one value in both classes is
-#   an "equal crop", reported without a t; a test with no crop that isn't equal is undefined.
+#   an "equal crop", reported without a t; a test with no crop that isn't equal is undefined,
+#   unless the classes are each constant at a different value: that infinite |t| is a leak, and
+#   takes precedence over undefined.
 #   The table is in the run's summary and artifacts.
 # - `mutants`: every cargo-mutants mutant of the Rust crate (.github/scripts/mutants.sh full).
 # - `differential`: the differential corpus for a fresh random seed

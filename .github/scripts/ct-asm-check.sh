@@ -8,8 +8,10 @@
 # Usage: ct-asm-check.sh [TARGET]
 #   TARGET: an x86_64 or aarch64 Linux target triple, for example
 #   aarch64-unknown-linux-gnu; the host by default. No linker for the target is needed, only
-#   its standard library (`rustup target add TARGET`): the library is an rlib, and the dudect
-#   binary is linked with `true`, since only its assembly is read.
+#   its standard library on the pinned toolchain: the library is an rlib, and the dudect binary
+#   is linked with `true`, since only its assembly is read. rust/rust-toolchain.toml lists
+#   aarch64-unknown-linux-gnu, so rustup installs it with the toolchain; for another target,
+#   run `rustup target add TARGET` in rust/, where the pin applies.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 crate="$root/rust/ct-tests"

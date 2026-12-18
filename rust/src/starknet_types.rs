@@ -3,8 +3,8 @@
 //!
 //! Both hold an element of the same field, and give it as its canonical 32 big-endian bytes, an
 //! integer below `p`. So both conversions go through those bytes, keep the field element, and
-//! can't fail: they are `From`, not `TryFrom`. [`Point`](crate::Point) and
-//! [`Proof`](crate::Proof) have public `Felt` fields, which convert one by one.
+//! can't fail: they are `From`, not `TryFrom`. [`Point`](crate::Point) (two `Felt` fields) and
+//! [`Proof`](crate::Proof) (a `Point` and three `Felt` fields) convert field by field.
 //!
 //! **Equality after a round trip** holds for every felt of starknet-types-core in reduced form,
 //! which its byte, hex and integer constructors give. Its `Felt::from_raw` takes internal limbs

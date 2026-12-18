@@ -7,8 +7,9 @@ The Rust crate `stark-vrf` and the Cairo package `stark_vrf` implement the versi
 `ECVRF-STARK-POSEIDON-SSWU-V1`, specified in `docs/SPEC.md`. They run the same checks in the
 same order, and give every input the same output or the same error.
 
-**Every proof and output changes:** 0.1.0 shares none with upstream, so upgrade the prover and the
-verifier together. A key keeps its public key. An external review of the suite is pending: a
+**Every proof and output changes:** 0.1.0's are unrelated to upstream's, and coincide with them
+only with negligible probability, so upgrade the prover and the verifier together, and tag
+stored outputs with the version that made them. A key keeps its public key. An external review of the suite is pending: a
 change to the construction after it would be a new suite version, with new outputs.
 
 ### The suite

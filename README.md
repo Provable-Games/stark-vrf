@@ -15,8 +15,9 @@ It contains two parts:
 * A Cairo package, `stark_vrf`, that verifies proofs on Starknet.
 
 Both are version 0.1.0, this repository's first release. They run the same checks in the same
-order, so they give every input the same result: the same output, or the same error. They
-share no proof or output with upstream (see [Compatibility](#compatibility)). An external review of the
+order, so they give every input the same result: the same output, or the same error. Their
+proofs and outputs are unrelated to upstream's, and coincide with them only with negligible
+probability (see [Compatibility](#compatibility)). An external review of the
 suite is pending: a change to the construction after it would be a new suite version, with new
 outputs.
 
@@ -97,15 +98,19 @@ Fixes, hardening and maintenance of the unversioned construction:
 
 ### Compatibility
 
-* **0.1.0 and upstream share no proof or output.** Every value changes: u, H, the hint, gamma,
-  the nonce, c, s and beta (`docs/SPEC.md`, section 20). A proof of one verifies under the
-  other only by chance, with negligible probability, and the outputs are unrelated. A key
-  keeps its public key, `Y = x G`. Upgrade the prover and the verifier together.
+* **0.1.0 and upstream are incompatible: their proofs and outputs are unrelated.** Every value
+  changes: u, H, the hint, gamma, the nonce, c, s and beta (`docs/SPEC.md`, section 20). A
+  proof of one verifies under the other only by chance, with negligible probability, and the
+  outputs coincide only with negligible probability too, so a beta alone doesn't tell which
+  version made it: tag stored outputs with the version. A key keeps its public key, `Y = x G`.
+  Upgrade the prover and the verifier together.
 * **The Cairo API changes:**
-  * `verify` still returns `Result<felt252, Error>`, but `Error`'s variants are new:
-    `InvalidPublicKey`, `InvalidPoint`, `InvalidScalar`, `InvalidHint` and
-    `ProofVerificationError` (`PointAtInfinity` is removed). It returns `Err(InvalidHint)`
-    where it panicked.
+  * `verify` still returns `Result<felt252, Error>`, with five variants: `InvalidPublicKey`,
+    `InvalidPoint`, `InvalidScalar` and `InvalidHint` are new; `ProofVerificationError` stays,
+    and now also covers U or V at the identity; `PointAtInfinity` is removed. Where it
+    used to panic on a bad hint, `verify` returns `Err(InvalidHint)` if the checks before it pass,
+    and otherwise the error of the first that fails (see
+    [the checks](#the-checks-in-cairo-and-in-rust)).
   * There is no `try_verify` (this fork had one before the suite): `verify` no longer panics.
   * `proof_to_hash` is no longer public: use the beta that `verify` returns.
   * `hash_to_curve` returns `Err(InvalidHint)` where it panicked, and checks the key first
@@ -169,14 +174,16 @@ fn main() -> Result<(), stark_vrf::Error> {
   and alpha alone, whatever it returns.
 * **`verify(&public_key, &alpha, &proof)`** returns beta, the felt that `prove` returned, or the
   error of the first check that fails, in the order of the table below. It never panics.
-* **[`Felt`](rust/src/felt.rs)** holds a field element as its canonical 32 big-endian bytes,
-  below the Stark prime: `from_bytes_be` (`None` at or above it), `to_bytes_be`, `from_hex`,
-  `Display`, `From<u64>` and `From<u128>`. It converts to other felt types through its bytes,
-  and to and from `starknet-types-core`'s with `From`, with the feature of that name (see
+* **[`Felt`](https://github.com/Provable-Games/stark-vrf/blob/v0.1.0/rust/src/felt.rs)**
+  holds a field element as its canonical 32 big-endian bytes, below the Stark prime:
+  `from_bytes_be` (`None` at or above it), `to_bytes_be`, `from_hex`, `Display`, `From<u64>`
+  and `From<u128>`. It converts to other felt types through its bytes, and to and from
+  `starknet-types-core`'s with `From`, with the feature of that name (see
   [below](#the-starknet-types-core-feature)).
-* **`Point`** (`x`, `y`) and **`Proof`** (`gamma`, `c`, `s`, `sqrt_ratio_hint`) have public
-  `Felt` fields, in the layout of the Cairo verifier's `Point` and `Proof`. The hint is the
-  square root the Cairo verifier would otherwise compute; only the canonical one verifies.
+* **`Point`** has two public `Felt` fields, `x` and `y`. **`Proof`** has four public fields:
+  `gamma`, a `Point`, then `c`, `s` and `sqrt_ratio_hint`, three `Felt`s; five felts in all,
+  in the layout of the Cairo verifier's `Point` and `Proof`. The hint is the square root the
+  Cairo verifier would otherwise compute; only the canonical one verifies.
 * **`enable_dit()`** sets Arm's data-independent timing (PSTATE.DIT) on the calling thread and
   leaves it set, and returns whether it did: `false` on other architectures and on Arm CPUs
   without FEAT_DIT, where it changes nothing (see
@@ -382,20 +389,26 @@ How it is checked:
   x86_64 and aarch64 Linux, and reads its assembly. Every function reachable from the probes
   (key construction, `prove`, the ladders, the field operations, Poseidon and the map) may
   have no conditional branch beyond a reviewed budget (loop counters, and a few on public
-  values) and no indirect call. Each ladder must keep its loop branch, a control that branches
-  must be found, and on aarch64 the DIT switches must surround the work they guard.
+  values), no integer division, and no indirect call or jump, with one exception: on x86_64, a
+  call or jump through the GOT, either through a GOT entry in memory or through a register just
+  loaded from one, counts as a direct one to the symbol named. A call out of the assembly read
+  may go only to the C library's `memcpy`, by any of these forms, and `memcpy`'s own code is
+  not checked. Each ladder must keep its loop branch, and a
+  control that branches must be found. On aarch64, the wrappers that set DIT around key
+  construction and `prove` branch on feature detection, so they are checked apart, not held
+  to a budget: each must call its guarded work between the switches, and nothing else but
+  the switches, a read of PSTATE.DIT and std's run-time detection of FEAT_DIT, whose code is
+  not checked; and each switch must write PSTATE.DIT once.
 * **dudect** (`.github/scripts/dudect.sh`, weekly and advisory, on x86_64 and Arm runners):
   Welch's t-test between a fixed and a random class of inputs, for key construction, `prove`
   (by key and by alpha) and the map. For those classes, |t| above 4.5 warns and above 10
   fails; A/A runs show the noise floor and are informational, and arkworks' variable-time code
   is the positive control, which must exceed 10.
-  One run at `CT_SCALE=1` on an x86_64 VM (Intel Xeon, KVM), on one core: max |t| 2.27 over
-  the constant-time classes, 1.96 over the A/A runs, and 730 to 5,287 for the controls. It
-  measured the prover before its last changes to wiping (the nonce's hasher finished in
-  place, the nonce and the key filled in place), which change the code it times; the weekly
-  run measures the code as released. It
-  has not run on aarch64 yet, where its timer is the virtual counter (1 GHz on CI's Arm
-  runner) instead of the cycle counter.
+  A weekly run in December 2026, at `CT_SCALE=1` on CI's runners (`ubuntu-24.04` and
+  `ubuntu-24.04-arm`), of this release's prover, its wiping included: max |t| over the
+  constant-time classes 2.29 on x86_64 and 2.80 on aarch64, at most 1.51 and 1.58 over the
+  A/A runs, and 591 to 4,396 and 1,098 to 5,206 for the controls. On aarch64 its timer is the
+  virtual counter (1 GHz on CI's Arm runner) instead of the cycle counter.
 * **Tests:** `compile_fail` doctests (the key can't be cloned, copied or printed), wiping on
   drop, the allocation count, a self-check that catches injected faults, and outputs that
   don't depend on the RNG.
@@ -410,10 +423,11 @@ What remains:
   release profile, one codegen unit, no LTO, and the baseline x86_64 and aarch64 Linux
   targets. A consumer's build (another compiler, optimization level or `target-cpu`, or LTO,
   which can inline this crate into its callers) makes other machine code, which nothing here
-  checks. The check reads branches and calls only, not memory addresses (the code indexes no
-  memory by a secret) or instruction timing.
-* **Timing on hardware is unverified** beyond dudect's runs: the one above and the weekly runs
-  on CI's shared runners. dudect is statistical, and noisy machines can hide a small leak.
+  checks. The check reads branches, calls, integer division and the DIT switches, not memory
+  addresses (the code indexes no memory by a secret) or the timing of other instructions, and
+  not the code of `memcpy`, which comes from the C library.
+* **Timing on hardware is unverified** beyond dudect's weekly runs on CI's shared runners
+  (above). dudect is statistical, and noisy machines can hide a small leak.
 * **DIT on aarch64:** Arm guarantees that data-processing instructions' timing doesn't depend
   on their data only with PSTATE.DIT set, on CPUs with FEAT_DIT. The crate sets it only during
   key construction and `prove`; `enable_dit()` sets it for the whole calling thread, for a
@@ -614,7 +628,8 @@ requests and pushes, each a script that runs the same way locally:
   control must exceed 10, and an A/A run is informational (its |t| never warns or fails); a
   crop whose times are one value in both classes is an "equal crop", reported without a t,
   and a test with no crop that isn't equal (undefined, in every kind), or a control that
-  doesn't show, fails; the table is in the run's summary), every
+  doesn't show, fails; but classes each constant at a different value give an infinite |t|,
+  a leak, which takes precedence over undefined; the table is in the run's summary), every
   cargo-mutants mutant (`mutants.sh full`), and the differential corpus for a fresh random seed
   (`differential-fresh.sh [SEED]`, which prints the seed).
 * `.github/workflows/cairo-mutations.yml`: `python3 -I tools/cairo-mutations/run.py`, each

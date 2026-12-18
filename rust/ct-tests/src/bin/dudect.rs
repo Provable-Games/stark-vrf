@@ -21,7 +21,9 @@
 //!   the raw times have none, when no crop has more than 100 times of each class, or when every
 //!   crop that has is equal: the timer can't tell the calls apart, so there is no evidence
 //!   either way.
-//! - **Classes constant at different values** in a crop give an infinite |t|: a leak.
+//! - **Classes constant at different values** in a crop give an infinite |t|: a leak. This takes
+//!   precedence over an undefined statistic: classes each constant at a different value over
+//!   the raw times leave no crop with enough samples of both, and are still a leak.
 //!
 //! Exit status 1 if a constant-time class fails, a control is not detected or a statistic is
 //! undefined; 2 for a usage error (an unknown test, a CT_SCALE that isn't a number in

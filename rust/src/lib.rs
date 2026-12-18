@@ -167,9 +167,10 @@ pub struct SecretKey {
 }
 
 impl SecretKey {
-    /// A new key, uniform in `[1, n)` (the specification, section 7): 64 bytes from `rng`,
-    /// reduced mod `n`, and drawn again if that gives 0. `rng` must be cryptographically
-    /// secure; it also blinds the computation of the public key.
+    /// A new key in `[1, n)`, statistically close to uniform, with a bias below `2^-260` (the
+    /// specification, section 7): 64 bytes from `rng`, reduced mod `n`, and drawn again if that
+    /// gives 0. `rng` must be cryptographically secure; it also blinds the computation of the
+    /// public key.
     ///
     /// # Panics
     ///
