@@ -1,0 +1,7 @@
+# The Rust toolchain for this crate's development and CI (rustup reads this file from
+# rust/). The crate itself declares no MSRV. Only the cross-assembly check installs
+# the aarch64 Linux target (see README.md).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

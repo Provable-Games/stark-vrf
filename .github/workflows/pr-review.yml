@@ -1,0 +1,72 @@
+name: PR Review
+
+on:
+  pull_request:
+    # converted_to_draft cancels a review in progress through the concurrency group.
+    # edited: a title, body or base change, so the review judges the current description.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Claude and Codex reviews are configured in the org's shared reusable workflow
+# (Provable-Games/.github), which owns routing, prompt assembly, CLI setup and
+# comment publication. Model and effort come from org Actions variables. This
+# repository supplies .github/review-agents.json, .github/prompts/ and the reviewers' tools
+# (.github/scripts/review-setup.sh).
+jobs:
+  review:
+    # Only PRs opened by members of Provable Games are reviewed: the event's author_association
+    # is MEMBER (of the organization) or OWNER. Decided by the PR's author, not by who pushed
+    # last. The trigger stays `pull_request`, never `pull_request_target`, so a PR from a fork
+    # gets no secrets whoever opened it: fork PRs, a member's included, are skipped rather than
+    # failed, and the owner check skips runs in forks of this repository. Caveat: membership is
+    # private by default (GitHub's docs), and the event reports a private member as CONTRIBUTOR
+    # (as other projects report; GitHub's docs don't say), so a member's PRs are reviewed only
+    # once that membership is public.
+    # Drafts are not reviewed; marking a PR ready for review runs it. Nor are Dependabot's PRs:
+    # their runs get only Dependabot secrets, not the review credentials, so every review job
+    # would fail; CI (ci-ok) still checks them.
+    if: >-
+      github.event.pull_request.state == 'open' &&
+      github.repository_owner == 'Provable-Games' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.author_association == 'MEMBER' ||
+       github.event.pull_request.author_association == 'OWNER') &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    # Pinned to the commit of the org's moving `v1` tag (as of 2026-12-16), so that moving v1
+    # can't change, unreviewed here, the code these credentials are given to; Dependabot
+    # proposes newer commits (.github/dependabot.yml). The pin covers the workflow and the review
+    # instructions it fetches at its own commit (`job.workflow_sha`). It does not cover what
+    # that commit leaves floating: actions/checkout@v6, anthropics/claude-code-action@v1 and the
+    # Codex CLI (npm `latest` unless the org sets CODEX_CLI_VERSION).
+    uses: Provable-Games/.github/.github/workflows/code-review.yml@93e7e1b52cd5b640dc73de5a17e6b4b1be622018 # v1
+    with:
+      # Scarb and the pinned Rust toolchain, so reviewers can run a test or read a gas estimate.
+      # It runs before any review credential is written, with a 2-minute limit.
+      setup_script: .github/scripts/review-setup.sh
+    # A called workflow's job permissions can't exceed the caller's.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+    # Only the two review credentials, not every secret this repository can read.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      CODEX_AUTH_DOT_JSON: ${{ secrets.CODEX_AUTH_DOT_JSON }}
+
+  # Remove this notice when the shared workflow compares the head and base repo IDs.
+  # A successful path-filter job alone currently makes the reusable call green.
+  review-availability:
+    needs: review
+    if: github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report skipped reviewers
+        run: |
+          echo "::warning::The pinned Provable-Games/.github workflow skips Claude and Codex because this repository is a fork. A green run only confirms path selection."

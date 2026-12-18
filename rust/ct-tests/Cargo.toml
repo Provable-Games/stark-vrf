@@ -1,0 +1,46 @@
+# Constant-time tooling for the stark-vrf crate, never published: the assembly probe that
+# `.github/scripts/ct-asm-check.sh` reads (src/lib.rs), the dudect timing harness
+# (src/bin/dudect.rs) and a small timing of the secret operations (src/bin/timing.rs). Each
+# target compiles the crate's `src/ct/` module tree as it is, through `#[path]`, so nothing
+# of it needs to be public. A workspace of its own, with its own lockfile, so that building
+# and testing the crate never builds this. No target builds tests or benches: the module's
+# own tests need the crate's dev-dependencies, and run with the crate.
+[package]
+name = "ct-tests"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "dudect"
+test = false
+bench = false
+
+[[bin]]
+name = "timing"
+test = false
+bench = false
+
+[dependencies]
+# The crate's own dependencies of src/ct/, at the crate's versions.
+rand_core = { version = "0.10", default-features = false }
+zeroize = "1.5.3"
+# The positive control of the timing harness: arkworks' variable-time arithmetic.
+ark-ec = "0.5.0"
+ark-ff = "0.5.0"
+
+# One codegen unit, as .github/scripts/ct-asm-check.sh checks the assembly.
+[profile.release]
+codegen-units = 1
+
+[lints.rust]
+# ark-ff's `MontConfig` derive (src/bin/dudect.rs) emits `#[cfg(feature = "asm")]`.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("asm"))'] }

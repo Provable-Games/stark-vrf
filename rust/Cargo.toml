@@ -2,9 +2,70 @@
 name = "stark-vrf"
 version = "0.1.0"
 edition = "2021"
+description = "ECVRF prover and verifier on the Stark curve with Poseidon, for the stark_vrf Cairo verifier on Starknet"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/Provable-Games/stark-vrf"
+# LICENSE, NOTICE and vectors/ecvrf-v1.json (the suite's vectors, which the tests read) are
+# symlinks to the repository's: cargo packages their contents, in a checkout with symlinks
+# (see ../README.md, "Development").
+# Keep development tooling and the repository's toolchain pin out of the published crate.
+# Cargo already excludes ct-tests/, a separate package.
+exclude = [".cargo/", "deny.toml", "rust-toolchain.toml"]
 
+# The prover and the verifier are the crate's own constant-time code (src/ct/): by default, no
+# arithmetic library in the published dependency graph.
 [dependencies]
+rand_core = { version = "0.10", default-features = false }
+# 1.5.3 at least: `ZeroizeOnDrop` (SecretKey, SecretScalar) is not in 1.4, which a consumer's
+# lockfile could otherwise keep.
+zeroize = "1.5.3"
+# Optional, off by default: `From` conversions between `Felt` and starknet-types-core's `Felt`
+# (src/starknet_types.rs), through bytes only. 0.2, the series that starknet-rs uses
+# (starknet-core 0.16 and starknet-crypto 0.8 require ^0.2.0), so that the conversions are to
+# the same type as theirs; 0.3 and 1.0 are other, incompatible types. 0.2.4 is the latest 0.2
+# release, and the one rust/Cargo.lock already has. No feature of it: the conversions need only
+# its bytes.
+starknet-types-core = { version = "0.2.4", optional = true, default-features = false }
+
+[features]
+# `From` conversions between `Felt` and `starknet_types_core::felt::Felt` (README.md,
+# "starknet-types-core").
+starknet-types-core = ["dep:starknet-types-core"]
+
+# Test oracles, independent of the crate's arithmetic: arkworks (field, curve, map) and
+# starknet-crypto (Poseidon). getrandom: an operating-system RNG for the examples. subtle: the
+# tests' constant-time comparisons.
+[dev-dependencies]
 ark-ec = "0.5.0"
 ark-ff = "0.5.0"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+serde_json = "1"
+sha2 = "0.11"
 starknet-crypto = "0.8.1"
-thiserror = "2"
+subtle = "2.6"
+
+# docs.rs documents the conversions too.
+[package.metadata.docs.rs]
+features = ["starknet-types-core"]
+
+[lints.rust]
+# ark-ff's `MontConfig` derive (src/ct/test_support.rs, a test oracle) emits
+# `#[cfg(feature = "asm")]` into this crate.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("asm"))'] }
+
+# The tests prove and verify hundreds of times (the vectors, the digest, property tests):
+# unoptimized, that takes minutes. Optimized, with debug assertions and overflow checks kept.
+[profile.dev]
+opt-level = 3
+
+# cargo-mutants' builds (rust/.cargo/mutants.toml selects it): the crate is rebuilt for every
+# mutant, and at opt-level 1 that build is much faster than dev's 3, while the tests stay fast
+# enough. A 100-mutant sample had the same outcomes at both levels. Debug assertions and
+# overflow checks stay on, from dev. No debug info: nothing reads it, and leaving it out makes
+# each build about a fifth faster, with the same outcomes on that sample.
+[profile.mutants]
+inherits = "dev"
+opt-level = 1
+debug = 0

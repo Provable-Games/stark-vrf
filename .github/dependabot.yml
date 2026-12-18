@@ -1,0 +1,51 @@
+# Weekly version updates, one grouped PR per ecosystem and directory.
+# Scarb isn't a Dependabot ecosystem: the Cairo package has no dependencies, and Scarb's
+# versions (.tool-versions, the floor in Scarb.toml and ci.yml) are updated by hand.
+version: 2
+updates:
+  # The SHA-pinned actions, and the reusable review workflow that pr-review.yml pins to a commit
+  # (Dependabot updates reusable-workflow references too). Provable-Games/.github has one tag,
+  # the moving `v1`: once v1 leaves the pinned commit, Dependabot proposes the newest commit of
+  # the branch holding it, which can be ahead of v1. Check a bump against v1 before merging.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: "/rust"
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    ignore:
+      # arkworks is only a test oracle now: dev-dependencies here (the tests in src/), and
+      # the dudect harness's positive control in rust/ct-tests (the entry below). A major bump
+      # (for Cargo, 0.5 -> 0.6 counts as one) changes the oracle code in both crates, and in a
+      # grouped PR it would hold up every other update: it is made by hand, in both crates at
+      # once.
+      - dependency-name: "ark-*"
+        update-types: ["version-update:semver-major"]
+      # The optional starknet-types-core feature converts to the felt of starknet-rs, which
+      # requires starknet-types-core 0.2: a major bump (0.3, 1.0) would convert to another type.
+      # It follows starknet-rs, by hand.
+      - dependency-name: "starknet-types-core"
+        update-types: ["version-update:semver-major"]
+
+  # rust/ct-tests: the constant-time tooling (unpublished), a workspace with its own lockfile.
+  # Its dependencies are the crate's own and its arkworks oracle: updated alongside /rust.
+  - package-ecosystem: cargo
+    directory: "/rust/ct-tests"
+    schedule:
+      interval: weekly
+    groups:
+      cargo-ct-tests:
+        patterns: ["*"]
+    ignore:
+      # The same deliberate arkworks bumps as above.
+      - dependency-name: "ark-*"
+        update-types: ["version-update:semver-major"]

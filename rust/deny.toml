@@ -1,0 +1,48 @@
+# cargo-deny configuration for rust/Cargo.lock: CI's `deny` job runs
+#   cargo deny --manifest-path rust/Cargo.toml --locked check advisories licenses bans sources
+# and, with the optional starknet-types-core feature,
+#   cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --locked check advisories bans sources
+#   cargo deny --manifest-path rust/Cargo.toml --features starknet-types-core --exclude-dev --locked check licenses
+# Docs: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+
+[advisories]
+# Every vulnerability, and unmaintained or unsound advisories against any crate in the graph
+# (not only direct dependencies), is an error. Ignore one only with a reason and a link.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# The two ignores below are for test oracles, dev-dependencies only: arkworks and
+# starknet-crypto left the published crate's dependencies with the suite (its own constant-time
+# code replaced them). The advisories check still reads dev-dependencies, so a new advisory
+# against a test oracle fails it; `--exclude-dev` with no ignores shows the published graph
+# clean.
+ignore = [
+    # crypto-bigint 0.5: secret-dependent branches in operations meant to be constant-time.
+    # Fixed only in 0.7.9; starknet-crypto 0.8.1 (the latest) requires ^0.5.1. The tests use
+    # starknet-crypto's Poseidon as an oracle on public values, never its RFC 6979 nonce
+    # generator (`rfc6979_generate_k`), the only user of crypto-bigint.
+    { id = "RUSTSEC-2026-0387", allow = ["starknet-crypto"], reason = "a dev-dependency: the tests' Poseidon oracle, starknet-crypto, uses crypto-bigint only in its RFC 6979 nonce generator, which the tests never call; https://rustsec.org/advisories/RUSTSEC-2026-0387" },
+    # paste is unmaintained (archived; no vulnerability). It is a compile-time proc-macro of
+    # ark-ff 0.5.0, the only 0.5 release; ark-ff 0.6 drops it, but that is a major bump.
+    { id = "RUSTSEC-2024-0436", allow = ["ark-ff"], reason = "a dev-dependency, unmaintained, not vulnerable: a compile-time proc-macro of the tests' arkworks oracle, ark-ff 0.5; https://rustsec.org/advisories/RUSTSEC-2024-0436" },
+]
+
+[licenses]
+# Exactly the licenses the published graph needs (cargo-deny checks the licenses of normal and
+# build dependencies, not dev-dependencies), the crate's own MIT included. A dependency with
+# another license fails until it is reviewed and added here.
+#   Apache-2.0: alternatives to MIT in the dual-licensed crates
+#   Unicode-3.0: unicode-ident (build time, via proc-macro2)
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+
+[bans]
+# Two versions of a crate (getrandom, syn) is noise, not a risk: warn only.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# crates.io only: no other registry and no git dependency.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,115 @@
+stark-vrf (Provable Games copy)
+===============================
+
+This repository is a copy of https://github.com/dojoengine/stark-vrf at revision
+f0a6d102c680ce02c482299b23ca710e8d54f2f6 (2025-09-28), with its full history, and with
+modifications by Provable Games, Inc on top. Its license is the MIT License in LICENSE,
+except for the third-party material below.
+
+Modifications Copyright (c) 2026 Provable Games, Inc.
+
+License basis
+-------------
+Upstream has no LICENSE or NOTICE file in any revision. Its Scarb.toml (the Cairo package)
+declares `license = "MIT"` and `authors = ["gswirski <sognat@gmail.com>", "Cartridge"]`. Both
+fields were added in commit fe2ff71 (2025-09-28) by a dojoengine maintainer. Upstream's Rust
+crate (rust/Cargo.toml) declares no license. This copy distributes the whole repository, the
+crate included, under the MIT terms of that Scarb.toml, upstream's only license declaration,
+except for the third-party material below; the authors have not separately confirmed that
+these terms cover the crate. This copy's rust/Cargo.toml declares `license = "MIT"`
+accordingly. The original repository, reilabs/starknet-vrf, declares no license for this
+code. Its only LICENSE file is the MIT license of the Dojo starter template that its demo
+directory copied, "Copyright (c) 2023 Dojo", which covers that demo, not this code. The
+copyright lines in LICENSE are therefore reconstructed from these sources, not copied from
+upstream.
+
+Provenance
+----------
+- Original work: https://github.com/reilabs/starknet-vrf, commits of 2024-05-08 to 2024-05-27
+  by Grzegorz Świrski (GitHub gswirski), published under the Reilabs organization, of which
+  he is a public member. It contains the Cairo verifier (package `hint_vrf`), the Rust prover
+  (`stark-vrf`) and a Dojo demo. No file in it states Reilabs' authorship or copyright.
+- Published as https://github.com/dojoengine/stark-vrf on 2024-06-04 (commit 535bd40, "import
+  rust and cairo implementations", by the same author).
+- Later contributions upstream:
+  - bal7hazar: Scarb packaging, dojoengine/stark-vrf#1.
+  - Grzegorz Świrski: dojoengine/stark-vrf#3 and dojoengine/stark-vrf#4, both from branches
+    of the reilabs/stark-vrf fork.
+  - Tarrence van As: merges (and the `cligrpc` branch, which is not part of f0a6d10).
+  - glihm (2025-09-28): Cairo 2.12, starknet-crypto 0.8, and the manifest metadata above.
+- It is reported that Reilabs built this work under a Starknet Foundation grant, as part of
+  the Dojo ecosystem. No public record of the grant was found in the repositories above.
+
+Third-party material
+--------------------
+`src/math.cairo` keeps upstream's comment quoting `find_z_sswu`, the Sage routine of RFC 9380,
+"Hashing to Elliptic Curves", Appendix H.2 (Copyright (c) 2023 IETF Trust and the persons
+identified as the document authors). RFC 9380 is an IRTF-stream RFC, a product of the Crypto
+Forum Research Group. The IETF Trust Legal Provisions grant the Revised BSD License for code
+components (their Section 4), and their Section 8.g is reported to exclude IRTF-stream
+documents from that grant. So this copy asserts no license for the quoted routine, and the
+MIT License in LICENSE doesn't cover it: it is only attributed.
+
+The `not_implemented!` macro in `rust/src/ct/secret.rs` follows `assert_not_impl_any!` from the
+crate static_assertions (https://github.com/nvzqz/static-assertions-rs), its technique and its
+item names, used under the MIT License (the terms in LICENSE): Copyright (c) 2017 Nikolai
+Vazquez.
+
+Modifications (2026, Provable Games, Inc)
+-----------------------------------------
+They are the commits on top of f0a6d10 in this repository's history.
+
+The encoding fix and hardening:
+- Rust (rust/): canonical felt encoding in the hasher, so that Rust proofs verify in Cairo; a
+  fixed-sequence ladder and Fermat inversion for secret scalars, and a `SecretKey` type that
+  is wiped on drop; validation of keys, points and felts with errors instead of panics;
+  formatting and lint fixes; tests; rust-toolchain.toml.
+- Cairo (src/): a cheaper `verify` with unchanged behavior; a variant of it that returns an
+  error instead of panicking; `felt252_div` re-exported instead of redeclared; doc comments;
+  tests in src/test_suite/, including a test-only copy of the upstream verifier.
+  src/math.cairo and src/error.cairo are unchanged.
+- Scarb.toml: `cairo-version` replaces `cairo_version`. .tool-versions: Scarb 2.22.0.
+- Added: vectors/ (cross-implementation test vectors), .github/ (CI and review workflows),
+  LICENSE, NOTICE. README.md: rewritten usage and security notes.
+
+Maintenance, CI and packaging:
+- Rust: toolchain 1.100.1; Cargo.lock updated within the existing version requirements;
+  `prove` returns an error for a zero nonce; more of the nonce's temporaries are wiped;
+  `ECVRF::new` requires a curve with cofactor 1 at compile time; more tests. rust/Cargo.toml:
+  `license = "MIT"`, a description, the repository URL, LICENSE and NOTICE in the package
+  (rust/LICENSE and rust/NOTICE link to them), and a test file that reads outside the crate
+  left out of it.
+- Cairo: more tests, and gas tests (src/test_suite/test_gas.cairo) with a snapshot of their
+  estimates (.gas-snapshot). Scarb.toml: version 0.1.0, and homepage, repository and
+  documentation at https://github.com/Provable-Games/stark-vrf. The verifier is unchanged.
+- CI: one workflow (ci.yml) with a `ci-ok` gate, whose PR triggers (pushes, and edits of a
+  PR's title, body or base) each run every job; cargo-deny (rust/deny.toml), Dependabot, the
+  gas snapshot check, and the AI review workflow, for PRs by Provable Games members, pinned to
+  a commit, with its tool setup script (.github/scripts/).
+- README.md, NOTICE and the review prompts (.github/prompts/): revised.
+
+The suite, and release 0.1.0:
+- docs/SPEC.md: the specification of the suite ECVRF-STARK-POSEIDON-SSWU-V1, which this
+  version implements. Every proof and output changes.
+- Rust: the suite's prover and verifier on the crate's own constant-time arithmetic
+  (rust/src/ct/: the fields, Poseidon, the curve, the ladder and the map), with the material
+  above; a new API (`SecretKey`, `verify`, `Felt`, `Point`, `Proof`); arkworks and
+  starknet-crypto only as the tests' oracles; tests against the vectors, a differential corpus
+  (rust/src/differential.rs) and mutation testing (rust/.cargo/mutants.toml); the constant-time
+  checks in rust/ct-tests/; version 0.1.0.
+  The optional starknet-types-core feature converts public felts. On supported Arm
+  processors, enable_dit enables data-independent timing for the calling thread.
+- Poseidon's round constants: tools/poseidon_constants.py derives the 107 optimized round
+  constants in rust/src/ct/poseidon.rs from the permutation's round keys, `K[r][j] =
+  SHA-256("Hades" || decimal(3r + j)) mod p` (docs/SPEC.md, section 3.1), and prints that
+  table. CI checks that the table equals its output.
+- Cairo: the suite's verifier, with typed errors, the check order of the specification and no
+  panics; the non-panicking variant, the public proof-to-hash, `math::sqrt_ratio` and the
+  `felt252_div` re-export removed; tests against the vectors and the differential corpus, and
+  gas tests; version 0.1.0.
+- Added: tools/ (a Python reference implementation of the suite, the vectors' Cairo rendering,
+  the differential corpus, a mutation runner for the Cairo verifier and the derivation of the
+  Poseidon round constants), vectors/ecvrf-v1.json (replacing vectors/ecvrf.json),
+  CHANGELOG.md, and CI jobs and workflows for all of these (.github/workflows/,
+  .github/scripts/).
+- README.md and NOTICE: revised.

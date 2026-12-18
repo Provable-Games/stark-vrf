@@ -1,0 +1,40 @@
+name: google review
+
+# Labels ready pull requests from organization members for the Provable-Games
+# Google (Gemini) review service, which reviews pull requests carrying the
+# `google-review` label. pull_request_target runs this file from the default
+# branch (main) with no checkout of the pull request's code. The job's token has
+# pull-requests: write, and the only command it is passed to adds the label.
+#
+# Prerequisite: the `google-review` label must exist in this repository
+# (`gh pr edit --add-label` fails for a missing label).
+#
+# Pull requests to `main` only. On GitHub.com pull_request_target reads this file
+# from the default branch, whatever the pull request's base, so it takes effect
+# once it is on main.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label:
+    if: >-
+      github.event.pull_request.state == 'open' &&
+      github.repository_owner == 'Provable-Games' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.author_association == 'MEMBER' ||
+       github.event.pull_request.author_association == 'OWNER') &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Add google review label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "google-review"
